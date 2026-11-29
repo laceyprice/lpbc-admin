@@ -24,12 +24,12 @@ async function whoIs(token: string): Promise<{ id: string; role: string } | null
     if (u.ok) {
       const user = await u.json()
       // user_roles is readable by any signed-in user (RLS policy "Admin full access … TO authenticated").
-      // No row = the original owner account = admin (same rule as AdminAuthGuard / requireAdmin).
+      // No row = NO staff access. (It used to mean admin, which let anyone who signed up become an admin.)
       const r = await fetch(`${url}/rest/v1/user_roles?select=role&user_id=eq.${encodeURIComponent(user.id)}&limit=1`, {
         headers: { apikey: anon, Authorization: `Bearer ${token}` },
       })
       const rows = r.ok ? await r.json() : null
-      if (rows) who = { id: user.id, role: rows[0]?.role || 'admin' }
+      if (rows) who = { id: user.id, role: rows[0]?.role || 'none' }
     }
   } catch { who = null }
   if (cache.size > 500) cache.clear()

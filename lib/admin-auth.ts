@@ -8,7 +8,7 @@ import { createServerClient } from '@/lib/supabase'
 //   const denied = await requireAdmin(req); if (denied) return denied
 //
 // The caller must send `Authorization: Bearer <access_token>` (see lib/admin-fetch.ts).
-// A user with no user_roles row counts as admin, matching AdminAuthGuard.
+// A user with no user_roles row gets NO access (anyone can sign up, so a missing row must never mean admin).
 export async function requireAdmin(req: NextRequest): Promise<NextResponse | null> {
   const token = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
   if (!token) return NextResponse.json({ error: 'Not signed in' }, { status: 401 })
@@ -18,7 +18,7 @@ export async function requireAdmin(req: NextRequest): Promise<NextResponse | nul
   if (error || !data?.user) return NextResponse.json({ error: 'Invalid or expired session' }, { status: 401 })
 
   const { data: roleRow } = await supabase.from('user_roles').select('role').eq('user_id', data.user.id).maybeSingle()
-  const role = roleRow?.role || 'admin'
+  const role = roleRow?.role || 'none'   // no user_roles row = no access
   if (role !== 'admin') return NextResponse.json({ error: 'Admin only' }, { status: 403 })
   return null
 }
@@ -35,7 +35,7 @@ export async function requireRole(req: NextRequest, allowed: string[]): Promise<
   if (error || !data?.user) return NextResponse.json({ error: 'Invalid or expired session' }, { status: 401 })
 
   const { data: roleRow } = await supabase.from('user_roles').select('role').eq('user_id', data.user.id).maybeSingle()
-  const role = roleRow?.role || 'admin'
+  const role = roleRow?.role || 'none'   // no user_roles row = no access
   if (!allowed.includes(role)) return NextResponse.json({ error: 'Not allowed' }, { status: 403 })
   return null
 }

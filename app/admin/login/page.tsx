@@ -10,6 +10,8 @@ export default function AdminLogin() {
   const [email, setEmail] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  // Sent here by AdminAuthGuard when the account has no role in Users.
+  useEffect(() => { if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('noaccess')) setError('This account doesn’t have access. Ask your administrator to add you in Users.') }, [])
   const [sent, setSent] = useState(false)
 
   // If user arrives here with a session already (clicked magic link → Supabase

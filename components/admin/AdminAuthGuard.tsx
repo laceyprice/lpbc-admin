@@ -69,8 +69,13 @@ export default function AdminAuthGuard({ children }: { children: React.ReactNode
         .eq('user_id', session.user.id)
         .single()
 
-      // If no role record exists, default to admin (for backwards compat with existing user)
-      const userRole: UserRole = roleData?.role || 'admin'
+      // No role record = no access. (It used to default to admin, which let anyone who
+      // signed up become an admin.) Staff and customers are always given a role in Users.
+      if (!roleData?.role) {
+        await supabase.auth.signOut()
+        router.replace('/admin/login?noaccess=1'); setChecking(false); return
+      }
+      const userRole: UserRole = roleData.role
       setRole(userRole)
       setAuthed(true)
       setChecking(false)
