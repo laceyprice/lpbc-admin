@@ -918,17 +918,33 @@ export default function FloorPlanner({ value, onChange }: FloorPlannerProps = {}
       P.push(`<text x="${X(r.at)}" y="${(Y(r.at) + 11).toFixed(1)}" font-size="8" fill="#374151" text-anchor="middle">${esc(fmtFt(r.w) + ' x ' + fmtFt(r.h))}</text>`)
     }
     for (const l of labels) { if (!vis(l.layer)) continue; P.push(`<text x="${X(l.at)}" y="${Y(l.at)}" font-size="9" font-weight="bold" fill="${lc(l.layer)}" text-anchor="middle">${esc(l.text)}</text>`) }
-    const svg = `<svg width="${W.toFixed(0)}" height="${H.toFixed(0)}" viewBox="0 0 ${W.toFixed(0)} ${H.toFixed(0)}" xmlns="http://www.w3.org/2000/svg">${P.join('')}</svg>`
+    // drafting grid: 1-ft lines, heavier every 5 ft (same as the editor), aligned to the plan's feet.
+    // Drawn under everything and switched on/off on the print page.
+    const G: string[] = []
+    const gx0 = Math.floor(x0 - pad / ppf), gx1 = Math.ceil(x0 + (W - pad) / ppf)
+    const gy0 = Math.floor(y0 - pad / ppf), gy1 = Math.ceil(y0 + (H - pad) / ppf)
+    if (gx1 - gx0 < 600 && gy1 - gy0 < 600) {
+      const gl = (major: boolean) => major ? 'stroke="#9ca3af" stroke-width="0.7"' : 'stroke="#d1d5db" stroke-width="0.4"'
+      for (let gx = gx0; gx <= gx1; gx += GRID_FT) { const px = X({ x: gx, y: 0 }); G.push(`<line x1="${px}" y1="0" x2="${px}" y2="${H.toFixed(0)}" ${gl(gx % 5 === 0)}/>`) }
+      for (let gy = gy0; gy <= gy1; gy += GRID_FT) { const py = Y({ x: 0, y: gy }); G.push(`<line x1="0" y1="${py}" x2="${W.toFixed(0)}" y2="${py}" ${gl(gy % 5 === 0)}/>`) }
+    }
+    const svg = `<svg width="${W.toFixed(0)}" height="${H.toFixed(0)}" viewBox="0 0 ${W.toFixed(0)} ${H.toFixed(0)}" xmlns="http://www.w3.org/2000/svg"><g id="grid" style="display:none">${G.join('')}</g>${P.join('')}</svg>`
     const today = new Date().toLocaleDateString()
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Floor Plan</title><style>
 @page{size:letter landscape;margin:0.4in}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#111}
 .plan{display:flex;justify-content:center}.tb{margin-top:8px;border:1.5px solid #111;display:flex;font-size:11px}
 .tb div{padding:6px 10px;border-right:1px solid #111}.tb .grow{flex:1;font-weight:bold;font-size:13px}.tb .last{border-right:none}
 .noprint{position:fixed;top:8px;right:8px}@media print{.noprint{display:none}}</style></head><body>
-<div class="noprint"><button onclick="window.print()" style="padding:8px 14px;font-weight:bold;border:1px solid #111;border-radius:6px;background:#b8895a;color:#fff;cursor:pointer">Print / Save PDF</button></div>
+<div class="noprint" style="display:flex;align-items:center;gap:12px;background:#fff;padding:6px 8px;border:1px solid #e5e7eb;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.08)">
+<label style="font-size:13px;font-weight:bold;display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="showgrid" onchange="setGrid(this.checked)"> Print grid lines</label>
+<button onclick="window.print()" style="padding:8px 14px;font-weight:bold;border:1px solid #111;border-radius:6px;background:#b8895a;color:#fff;cursor:pointer">Print / Save PDF</button></div>
 <div class="plan">${svg}</div>
 <div class="tb"><div class="grow">FLOOR PLAN</div><div>Scale: ${chosen.l}</div><div>Date: ${esc(today)}</div><div class="last">L. Price Building Co.</div></div>
-<script>window.onload=function(){setTimeout(function(){window.print()},350)}</script></body></html>`
+<script>
+function setGrid(on){document.getElementById('grid').style.display=on?'':'none';try{localStorage.setItem('lpbc-plan-grid',on?'1':'0')}catch(e){}}
+var on=false;try{on=localStorage.getItem('lpbc-plan-grid')==='1'}catch(e){}
+document.getElementById('showgrid').checked=on;setGrid(on);
+</script></body></html>`
     const win = window.open('', '_blank')
     if (!win) { alert('Please allow pop-ups to export the PDF.'); return }
     win.document.open(); win.document.write(html); win.document.close()
