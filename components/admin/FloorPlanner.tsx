@@ -10,7 +10,7 @@ import {
   MousePointer2, Minus, Square, DoorOpen, RectangleHorizontal, Hand,
   ZoomIn, ZoomOut, Trash2, RotateCcw, Copy, Check, ScanLine, Loader2, AlertCircle, X,
   Image as ImageIcon, Eye, EyeOff, Move, FileDown, Ruler, Bath, RotateCw, Undo2, Box,
-  Zap, Layers, Cable,
+  Zap, Layers, Cable, Type,
 } from 'lucide-react'
 
 // 3D view is heavy (Three.js) — load it only when opened, client-side only.
@@ -48,7 +48,7 @@ type Fixture = { id: string; kind: FixtureKind; at: Pt; w: number; h: number; ro
 type Dim = { id: string; a: Pt; b: Pt; off: number; layer?: TradeLayer }   // off = perpendicular offset of the dim line (ft)
 // A wiring / circuit run for the electrical plan — a polyline of points.
 type Wire = { id: string; pts: Pt[]; layer?: TradeLayer }
-type Tool = 'select' | 'wall' | 'room' | 'door' | 'window' | 'dim' | 'fixture' | 'wire' | 'pan'
+type Tool = 'select' | 'wall' | 'room' | 'door' | 'window' | 'dim' | 'text' | 'fixture' | 'wire' | 'pan'
 type Sel = { kind: 'wall' | 'opening' | 'room' | 'vertex' | 'label' | 'fixture' | 'dim' | 'wire'; id: string; vx?: Pt } | null
 
 export type FinishPick = { floor: number; walls: number; cabinet: number; counter: number }
@@ -434,12 +434,14 @@ export default function FloorPlanner({ value, onChange }: FloorPlannerProps = {}
   useEffect(() => {
     const el = wrapRef.current
     if (!el) return
-    const measure = () => setSize({ w: el.clientWidth, h: Math.max(460, Math.min(920, window.innerHeight - 290)) })
+    // the window this plan is drawn in (the Design Studio can be its own pop-up window)
+    const win = el.ownerDocument.defaultView || window
+    const measure = () => setSize({ w: el.clientWidth, h: Math.max(460, Math.min(920, win.innerHeight - 290)) })
     const ro = new ResizeObserver(measure)
     ro.observe(el)
-    window.addEventListener('resize', measure)
+    win.addEventListener('resize', measure)
     measure()
-    return () => { ro.disconnect(); window.removeEventListener('resize', measure) }
+    return () => { ro.disconnect(); win.removeEventListener('resize', measure) }
   }, [])
 
   const scale = ppf * zoom
@@ -525,13 +527,24 @@ export default function FloorPlanner({ value, onChange }: FloorPlannerProps = {}
       return
     }
 
+    if (tool === 'text') {
+      // drop a text note where you click; the box above opens so you can type it
+      const id = uid()
+      checkpoint('place')
+      setLabels(prev => [...prev, { id, at: sp, text: 'Text', layer: activeLayer }])
+      setSel({ kind: 'label', id })
+      return
+    }
+
     if (tool === 'dim') {
       if (!dimStart.current) { dimStart.current = sp }
       else {
         if (dist(dimStart.current, sp) > 0.1) {
           const id = uid()
           checkpoint('place')
-          setDims(prev => [...prev, { id, a: dimStart.current!, b: sp, off: 1.5, layer: activeLayer }])
+          // copy the start now: the updater runs later, after dimStart is cleared below
+          const a = dimStart.current
+          setDims(prev => [...prev, { id, a, b: sp, off: 1.5, layer: activeLayer }])
           setSel({ kind: 'dim', id })
         }
         dimStart.current = null
@@ -781,13 +794,17 @@ export default function FloorPlanner({ value, onChange }: FloorPlannerProps = {}
   // keyboard: delete + escape
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // typing in a box (label text, sizes…) must not delete the selection or undo the plan
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
       if (e.key === 'Delete' || e.key === 'Backspace') { if (sel) { e.preventDefault(); deleteSel() } }
       if (e.key === 'Escape') { wallChain.current = null; wallDown.current = null; dimStart.current = null; wireDraft.current = []; setSel(null); roomDrag.current = null; setRoomPreview(null); force(n => n + 1) }
       if (e.key === 'Enter' && tool === 'wire' && wireDraft.current.length >= 2) { e.preventDefault(); commitWire() }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); undo() }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    const win = wrapRef.current?.ownerDocument.defaultView || window   // pop-up window or this one
+    win.addEventListener('keydown', onKey)
+    return () => win.removeEventListener('keydown', onKey)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sel, walls, rooms, openings, tool, activeLayer])
 
@@ -1110,6 +1127,7 @@ export default function FloorPlanner({ value, onChange }: FloorPlannerProps = {}
         <ToolBtn t="door" icon={DoorOpen} label="Door" />
         <ToolBtn t="window" icon={RectangleHorizontal} label="Window" />
         <ToolBtn t="dim" icon={Ruler} label="Dimension" />
+        <ToolBtn t="text" icon={Type} label="Text" />
         <ToolBtn t="fixture" icon={Bath} label="Fixture" />
         <ToolBtn t="wire" icon={Cable} label="Wire" />
         <ToolBtn t="pan" icon={Hand} label="Pan" />
@@ -1230,7 +1248,7 @@ export default function FloorPlanner({ value, onChange }: FloorPlannerProps = {}
         Grid = 1 ft, snapping to 3&quot;. <strong>Import sketch (AI)</strong> drafts an editable plan from a photo, then refine it:{' '}
         <strong>Wall</strong>: drag to draw one wall, or click corner-to-corner (double-click to finish). <strong>Room</strong> drags a rectangle,{' '}
         <strong>Door/Window</strong> clicks a wall, <strong>Select</strong> drags corners, labels & fixtures (Delete removes).{' '}
-        <strong>Fixture</strong> includes <strong style={{ color: '#b45309' }}>electrical symbols</strong> (outlets, switches, lights, panel…), <strong>Wire</strong> routes circuits.{' '}
+        <strong>Text</strong> drops a note you type. <strong>Fixture</strong> includes <strong style={{ color: '#b45309' }}>electrical symbols</strong> (outlets, switches, lights, panel…), <strong>Wire</strong> routes circuits.{' '}
         Use <strong>Layers</strong> to draw electrical / plumbing / demo / new-work on separate, toggleable overlays.
       </p>
 
@@ -1280,6 +1298,13 @@ export default function FloorPlanner({ value, onChange }: FloorPlannerProps = {}
           <Cable size={13} style={{ color: '#b45309' }} /> <span className="font-semibold" style={{ color: '#b45309' }}>Wire run:</span>
           <span className="text-gray-500">click each point to route a circuit / home-run; <strong>double-click</strong> or <strong>Enter</strong> to finish, <strong>Esc</strong> to cancel. Draws on the{' '}
             <strong style={{ color: layerColor(activeLayer === 'arch' ? 'electrical' : activeLayer) }}>{LAYER_INFO[activeLayer === 'arch' ? 'electrical' : activeLayer].name}</strong> layer.</span>
+        </div>
+      )}
+
+      {tool === 'text' && (
+        <div className="flex items-center gap-2 bg-blue-50 border border-blue-100 rounded-xl px-3 py-2 text-xs text-blue-800">
+          <Type size={13} /> <span className="font-semibold">Text:</span>
+          <span className="text-gray-500">click where the note goes, then type it in the box. Use Select to move or edit it later.</span>
         </div>
       )}
 
@@ -1339,7 +1364,7 @@ export default function FloorPlanner({ value, onChange }: FloorPlannerProps = {}
           return (
             <div className="flex flex-wrap items-center gap-2 bg-blue-50 border border-blue-100 rounded-xl px-3 py-2 text-xs">
               <span className="font-bold text-blue-800">Label</span>
-              <input value={l.text} onChange={e => updLabel(l.id, { text: e.target.value })} className="flex-1 min-w-[160px] border border-blue-200 rounded px-2 py-0.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-blue-400" />
+              <input key={l.id} autoFocus onFocus={e => e.target.select()} placeholder="Type the note…" value={l.text} onChange={e => updLabel(l.id, { text: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} className="flex-1 min-w-[160px] border border-blue-200 rounded px-2 py-0.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-blue-400" />
               <button onClick={deleteSel} className="flex items-center gap-1 text-red-500 hover:text-red-700 font-semibold"><Trash2 size={12} /> Delete</button>
             </div>
           )

@@ -19,6 +19,6 @@ docker build \
   -t laceynprice/lpbc-admin:latest \
   . && \
 docker push "laceynprice/lpbc-admin:${TAG}" && \
-docker push laceynprice/lpbc-admin:latest
+docker push laceynprice/lpbc-admin:latest || { echo "FAILED — nothing was pushed (see the error above)"; exit 1; }
 
 echo "Done — pushed laceynprice/lpbc-admin:${TAG}"

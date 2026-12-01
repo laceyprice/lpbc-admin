@@ -1,5 +1,6 @@
 'use client'
 import { Component, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { ErrorInfo, ReactNode } from 'react'
 import {
   X, Palette, PenTool, Images, Sparkles, Loader2, Plus, Trash2, Save,
@@ -174,9 +175,75 @@ class DesignStudioBoundary extends Component<{ open: boolean; onClose: () => voi
   }
 }
 
+// The studio opens in its own browser window so the job planner stays usable
+// next to it. It's still rendered by this page (a React portal into the pop-up),
+// so every change lands in the plan immediately: no syncing between windows.
+// If pop-ups are blocked it falls back to the full-screen panel in this page.
+function openStudioWindow(): Window | null {
+  const w = window.open('', 'lpbc-design-studio', 'popup,width=1400,height=900')
+  if (!w) return null
+  const d = w.document
+  d.title = 'Design Studio — L. Price Building Co.'
+  d.head.innerHTML = ''
+  d.body.innerHTML = ''
+  // carry this page's styles (Tailwind, fonts) into the new window
+  document.querySelectorAll('link[rel="stylesheet"], style').forEach(el => {
+    if (el instanceof HTMLLinkElement) { const l = d.createElement('link'); l.rel = 'stylesheet'; l.href = el.href; d.head.appendChild(l) }
+    else d.head.appendChild(el.cloneNode(true))
+  })
+  const meta = d.createElement('meta'); meta.name = 'viewport'; meta.content = 'width=device-width, initial-scale=1'; d.head.appendChild(meta)
+  d.documentElement.className = document.documentElement.className
+  d.body.className = document.body.className
+  d.body.style.margin = '0'
+  const root = d.createElement('div'); root.id = 'studio-root'; d.body.appendChild(root)
+  w.focus()
+  return w
+}
+
+// Code inside the studio calls alert()/confirm()/prompt() and the 3D view uses
+// requestAnimationFrame from this page's window. While the pop-up is open, send
+// those to the pop-up so dialogs show where you're working and the 3D view keeps
+// drawing even when this window is covered.
+function routeGlobalsTo(w: Window) {
+  const g = window as any
+  const keys = ['alert', 'confirm', 'prompt', 'requestAnimationFrame', 'cancelAnimationFrame'] as const
+  const saved = keys.map(k => g[k])
+  keys.forEach(k => { g[k] = (w as any)[k].bind(w) })
+  return () => keys.forEach((k, i) => { g[k] = saved[i] })
+}
+
 export default function DesignStudio(props: DesignStudioProps) {
+  const { open, onClose } = props
+  const [win, setWin] = useState<Window | null>(null)
+  const [inPage, setInPage] = useState(false)   // pop-up blocked or "keep it in this page" chosen
+  const onCloseRef = useRef(onClose); onCloseRef.current = onClose
+
+  useEffect(() => {
+    if (!open) { setInPage(false); return }
+    if (inPage) return
+    const w = openStudioWindow()
+    if (!w) { setInPage(true); return }
+    setWin(w)
+    const restore = routeGlobalsTo(w)
+    // closing the pop-up = closing the studio; leaving this page closes the pop-up
+    const timer = setInterval(() => { if (w.closed) onCloseRef.current() }, 500)
+    const closeIt = () => { try { w.close() } catch {} }
+    window.addEventListener('pagehide', closeIt)
+    return () => { clearInterval(timer); restore(); window.removeEventListener('pagehide', closeIt); closeIt(); setWin(null) }
+  }, [open, inPage])
+
+  const root = win && !win.closed ? win.document.getElementById('studio-root') : null
+  if (open && !inPage && root) {
+    return createPortal(
+      <DesignStudioBoundary open={open} onClose={onClose}>
+        <DesignStudioInner {...props} popout onDock={() => setInPage(true)} />
+      </DesignStudioBoundary>,
+      root,
+    )
+  }
+  if (open && !inPage) return null   // pop-up is opening
   return (
-    <DesignStudioBoundary open={props.open} onClose={props.onClose}>
+    <DesignStudioBoundary open={open} onClose={onClose}>
       <DesignStudioInner {...props} />
     </DesignStudioBoundary>
   )
@@ -185,8 +252,8 @@ export default function DesignStudio(props: DesignStudioProps) {
 function DesignStudioInner({
   open, onClose, design, onChange,
   attachments, sessionId, description, measurements,
-  onAddAttachments, onOpenDrivePicker,
-}: DesignStudioProps) {
+  onAddAttachments, onOpenDrivePicker, popout, onDock,
+}: DesignStudioProps & { popout?: boolean; onDock?: () => void }) {
   const [tab, setTab] = useState<TabKey>('board')
 
   // Reset to the board tab each time the studio opens so a previously-active
@@ -238,14 +305,19 @@ function DesignStudioInner({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-stretch justify-center p-0 sm:p-4">
-      <div className="bg-white w-full sm:max-w-none sm:rounded-2xl shadow-xl flex flex-col h-full overflow-hidden">
+    <div className={popout ? 'fixed inset-0 flex items-stretch' : 'fixed inset-0 z-50 bg-black/40 flex items-stretch justify-center p-0 sm:p-4'}>
+      <div className={popout ? 'bg-white w-full flex flex-col h-full overflow-hidden' : 'bg-white w-full sm:max-w-none sm:rounded-2xl shadow-xl flex flex-col h-full overflow-hidden'}>
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between flex-shrink-0">
           <h2 className="font-extrabold text-gray-900 text-base flex items-center gap-2">
             <Wand2 size={18} style={{ color: '#b8895a' }} /> Design Studio
           </h2>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 p-1"><X size={18} /></button>
+          <div className="flex items-center gap-3">
+            {popout
+              ? <button onClick={onDock} className="text-xs font-semibold text-gray-500 hover:text-gray-800">Show in the job page instead</button>
+              : <span className="text-[11px] text-gray-400 hidden sm:inline">Tip: allow pop-ups for this site to open the studio in its own window</span>}
+            <button onClick={onClose} className="text-gray-400 hover:text-gray-600 p-1" title="Close the Design Studio"><X size={18} /></button>
+          </div>
         </div>
 
         {/* Tabs */}
