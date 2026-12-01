@@ -1,12 +1,13 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
-import { Sparkles, Loader2, ClipboardList, DollarSign, Clock, AlertTriangle, ListChecks, TrendingUp, History, Hammer, Upload, X, Image as ImageIcon, Film, FileText, Ruler, Save, FolderOpen, Plus, Trash2, Archive, Cloud, Folder, ChevronLeft, ChevronRight, Search, Download, MapPin, Users2, Pencil, Check, RotateCcw, Wand2, CalendarDays, ExternalLink, FolderPlus, Link2, RefreshCw, Copy, ChevronDown, CheckCircle2, MessageSquare, ShoppingBag } from 'lucide-react'
+import { Sparkles, Loader2, ClipboardList, DollarSign, Clock, AlertTriangle, ListChecks, TrendingUp, History, Hammer, Upload, X, Image as ImageIcon, Film, FileText, Ruler, Save, FolderOpen, Plus, Trash2, Archive, Cloud, Folder, ChevronLeft, ChevronRight, Search, Download, MapPin, Users2, Pencil, Check, RotateCcw, Wand2, CalendarDays, ExternalLink, FolderPlus, Link2, RefreshCw, Copy, ChevronDown, CheckCircle2, MessageSquare, ShoppingBag, Send } from 'lucide-react'
 import { adminFetch } from '@/lib/admin-fetch'
 import DesignStudio, { DesignData, FinishesTab } from '@/components/admin/DesignStudio'
 import ProjectSchedule from '@/components/admin/ProjectSchedule'
 import { computeFinishCost, finishSummary, fetchPrices } from '@/lib/finishes'
 import GooglePhotosButton from '@/components/admin/GooglePhotosButton'
+import SendForEstimate from '@/components/admin/SendForEstimate'
 
 interface BudgetLine {
   category: string
@@ -198,6 +199,8 @@ export default function PlanJobPage() {
 
   // Scope of work generation — tracks which section keys are in-flight + links to created docs
   const [scopeGenerating, setScopeGenerating] = useState<Set<string>>(new Set())
+  // Send for estimate (ask a sub to quote): null = closed, '' = open with no trade preset
+  const [quoteFor, setQuoteFor] = useState<string | null>(null)
   const [scopeLinks, setScopeLinks] = useState<Record<string, string>>({})
 
   // Permit requirement check
@@ -1764,6 +1767,11 @@ export default function PlanJobPage() {
                         View Full Scope ↗
                       </a>
                     )}
+                    <button onClick={() => setQuoteFor('')} title="Email a sub or supplier asking them to quote this job (full scope or chosen trades)"
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold border whitespace-nowrap hover:bg-amber-50"
+                      style={{ borderColor: '#b8895a', color: '#8a6338' }}>
+                      <Send size={11} /> Send for estimate
+                    </button>
                     <button
                       onClick={() => generateScope(allSecs, '__all__')}
                       disabled={isGenerating}
@@ -1818,6 +1826,12 @@ export default function PlanJobPage() {
                                   className="text-[10px] text-blue-500 underline font-semibold">
                                   View ↗
                                 </a>
+                              )}
+                              {section !== 'Design & Sourcing' && (
+                                <button onClick={() => setQuoteFor(section)} title={`Ask a sub to quote the ${section} work`}
+                                  className="flex items-center gap-1 text-[10px] font-semibold text-gray-400 hover:text-amber-700 transition-colors">
+                                  <Send size={10} /> Send for estimate
+                                </button>
                               )}
                               <button
                                 onClick={() => generateScope(
@@ -2292,6 +2306,21 @@ export default function PlanJobPage() {
           </div>
         )
       })()}
+
+      <SendForEstimate
+        open={quoteFor !== null}
+        onClose={() => setQuoteFor(null)}
+        presetSection={quoteFor || null}
+        jobTitle={title}
+        address={worksiteOptions.find(w => w.id === worksiteId)?.address}
+        city={worksiteOptions.find(w => w.id === worksiteId)?.city}
+        description={description}
+        measurements={measurements}
+        lines={(estimate?.materials_breakdown || []).map(m => ({
+          category: m.category, notes: m.notes,
+          section: (m.section && BUDGET_SECTIONS.includes(m.section)) ? m.section : 'Other',
+        }))}
+      />
 
       <DesignStudio
         open={designStudioOpen}
