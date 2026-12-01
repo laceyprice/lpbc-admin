@@ -304,6 +304,113 @@ function cleanWalls(arr: any): Wall[] {
   return arr.filter((w: any) => w && validPt(w.a) && validPt(w.b) && (Math.abs(w.a.x - w.b.x) > 0.01 || Math.abs(w.a.y - w.b.y) > 0.01))
 }
 
+// The plan drawn as a print-ready SVG at a real architectural scale (CSS px at 96 px/in).
+// Used by the PDF sheet here and by "Send for estimate", which turns it into an image.
+export function planSheetSvg(doc: PlanDoc, opts: { grid?: boolean; vis?: (l?: TradeLayer) => boolean } = {}): { svg: string; W: number; H: number; scale: string } | null {
+  const walls = doc.walls || [], openings = doc.openings || [], rooms = doc.rooms || [], labels = doc.labels || []
+  const fixtures = doc.fixtures || [], dims = doc.dims || [], wires = doc.wires || []
+  const wallThick = doc.wallThick ?? 0.5, wallStyle = doc.wallStyle ?? 'outline'
+  const vis = opts.vis || ((l?: TradeLayer) => true)
+  if (!walls.length) return null
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  const see = (p: Pt) => { if (p.x < x0) x0 = p.x; if (p.y < y0) y0 = p.y; if (p.x > x1) x1 = p.x; if (p.y > y1) y1 = p.y }
+  walls.forEach(w => { see(w.a); see(w.b) }); labels.forEach(l => see(l.at)); rooms.forEach(r => see(r.at))
+  fixtures.forEach(f => see(f.at)); dims.forEach(d => { see(d.a); see(d.b) }); wires.forEach(wr => wr.pts.forEach(see))
+  const bw = Math.max(1, x1 - x0), bh = Math.max(1, y1 - y0)
+  const SCALES = [
+    { v: 0.25, l: '1/4" = 1\'-0"' }, { v: 0.1875, l: '3/16" = 1\'-0"' }, { v: 0.125, l: '1/8" = 1\'-0"' },
+    { v: 0.09375, l: '3/32" = 1\'-0"' }, { v: 0.0625, l: '1/16" = 1\'-0"' }, { v: 0.03125, l: '1/32" = 1\'-0"' },
+  ]
+  const DPI = 96, maxW = 9.4 * DPI, maxH = 6.5 * DPI
+  let chosen = SCALES[SCALES.length - 1]
+  for (const s of SCALES) { if (bw * s.v * DPI <= maxW && bh * s.v * DPI <= maxH) { chosen = s; break } }
+  const ppf = chosen.v * DPI, pad = 0.4 * DPI
+  const W = bw * ppf + pad * 2, H = bh * ppf + pad * 2
+  const X = (p: Pt) => +((p.x - x0) * ppf + pad).toFixed(1)
+  const Y = (p: Pt) => +((p.y - y0) * ppf + pad).toFixed(1)
+  const wpx = Math.max(2, wallThick * ppf)
+  const pFace = Math.min(2.5, Math.max(0.7, wpx * 0.16)), pInner = Math.max(0.4, wpx - 2 * pFace)
+  const esc = (s: string) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const lc = (l?: TradeLayer) => (l && l !== 'arch') ? LAYER_INFO[l].color : '#111827'
+  const vw = walls.filter(w => vis(w.layer))   // visible walls only (print what's shown)
+  const P: string[] = []
+  for (const w of vw) { const dash = w.layer === 'demo' ? ` stroke-dasharray="${(wpx * 1.4).toFixed(1)} ${(wpx).toFixed(1)}"` : ''
+    P.push(`<line x1="${X(w.a)}" y1="${Y(w.a)}" x2="${X(w.b)}" y2="${Y(w.b)}" stroke="${lc(w.layer)}" stroke-width="${wpx.toFixed(1)}" stroke-linecap="round"${dash}/>`) }
+  if (wallStyle === 'outline') for (const w of vw) { if (w.layer === 'demo') continue
+    P.push(`<line x1="${X(w.a)}" y1="${Y(w.a)}" x2="${X(w.b)}" y2="${Y(w.b)}" stroke="#fff" stroke-width="${pInner.toFixed(1)}" stroke-linecap="round"/>`) }
+  for (const o of openings) {
+    const wl = walls.find(w => w.id === o.wallId); if (!wl || !vis(wl.layer)) continue
+    const u = norm(sub(wl.b, wl.a)), c = add(wl.a, mul(sub(wl.b, wl.a), o.t)), half = o.width / 2
+    const j1 = sub(c, mul(u, half)), j2 = add(c, mul(u, half)), n = mul(perp(u), o.flip ? -1 : 1)
+    P.push(`<line x1="${X(j1)}" y1="${Y(j1)}" x2="${X(j2)}" y2="${Y(j2)}" stroke="#fff" stroke-width="${(wpx + 1).toFixed(1)}"/>`)
+    if (wallStyle === 'outline') { const jd = perp(u), ht = wallThick / 2; for (const j of [j1, j2]) { const q1 = add(j, mul(jd, ht)), q2 = sub(j, mul(jd, ht)); P.push(`<line x1="${X(q1)}" y1="${Y(q1)}" x2="${X(q2)}" y2="${Y(q2)}" stroke="#111827" stroke-width="${pFace.toFixed(1)}" stroke-linecap="round"/>`) } }
+    const hp = o.hinge ? j2 : j1, lp = o.hinge ? j1 : j2
+    if (o.kind === 'door') {
+      const tip = add(hp, mul(n, o.width))
+      const a0 = Math.atan2(lp.y - hp.y, lp.x - hp.x), a1 = Math.atan2(tip.y - hp.y, tip.x - hp.x)
+      let dl = a1 - a0; while (dl > Math.PI) dl -= 2 * Math.PI; while (dl < -Math.PI) dl += 2 * Math.PI
+      const pts: string[] = []
+      for (let i = 0; i <= 16; i++) { const a = a0 + dl * (i / 16); const pp = { x: hp.x + o.width * Math.cos(a), y: hp.y + o.width * Math.sin(a) }; pts.push(`${X(pp)},${Y(pp)}`) }
+      P.push(`<line x1="${X(hp)}" y1="${Y(hp)}" x2="${X(tip)}" y2="${Y(tip)}" stroke="#111827" stroke-width="1"/>`)
+      P.push(`<polyline points="${pts.join(' ')}" fill="none" stroke="#111827" stroke-width="1"/>`)
+    } else if (o.kind === 'pocket') {
+      const off = mul(perp(u), (o.flip ? -1 : 1) * Math.min(0.2, wallThick * 0.35))
+      const s1 = add(j1, off), s2 = add(j2, off), pk = add(lp, mul(sub(lp, hp), 0.9 / (o.width || 1)))
+      P.push(`<line x1="${X(s1)}" y1="${Y(s1)}" x2="${X(s2)}" y2="${Y(s2)}" stroke="#111827" stroke-width="2"/>`)
+      P.push(`<line x1="${X(add(lp, off))}" y1="${Y(add(lp, off))}" x2="${X(add(pk, off))}" y2="${Y(add(pk, off))}" stroke="#111827" stroke-width="1" stroke-dasharray="4 2"/>`)
+    } else {
+      P.push(`<line x1="${X(j1)}" y1="${Y(j1)}" x2="${X(j2)}" y2="${Y(j2)}" stroke="#111827" stroke-width="1.5"/>`)
+    }
+  }
+  for (const f of fixtures) {
+    if (!vis(f.layer)) continue
+    const col = lc(f.layer)
+    for (const pl of fixtureWorldPolys(f)) P.push(`<polyline points="${pl.map(p => `${X(p)},${Y(p)}`).join(' ')}" fill="none" stroke="${col}" stroke-width="1"/>`)
+    const glyph = FIX_GLYPH[f.kind]
+    if (glyph) { const g = X(f.at), gy = Y(f.at); P.push(`<text x="${g}" y="${gy}" font-size="${(Math.min(f.w, f.h) * 0.5 * ppf).toFixed(1)}" font-weight="bold" fill="${col}" text-anchor="middle" dominant-baseline="central">${esc(glyph)}</text>`) }
+  }
+  // wiring runs
+  for (const wr of wires) {
+    if (!vis(wr.layer) || wr.pts.length < 2) continue
+    P.push(`<polyline points="${wr.pts.map(p => `${X(p)},${Y(p)}`).join(' ')}" fill="none" stroke="${lc(wr.layer)}" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>`)
+  }
+  for (const dm of dims) {
+    if (!vis(dm.layer)) continue
+    const dcol = lc(dm.layer)
+    const u = norm(sub(dm.b, dm.a)), n = perp(u)
+    const a2 = add(dm.a, mul(n, dm.off)), b2 = add(dm.b, mul(n, dm.off)), m = mul(add(a2, b2), 0.5)
+    P.push(`<line x1="${X(a2)}" y1="${Y(a2)}" x2="${X(b2)}" y2="${Y(b2)}" stroke="${dcol}" stroke-width="0.8"/>`)
+    P.push(`<line x1="${X(dm.a)}" y1="${Y(dm.a)}" x2="${X(a2)}" y2="${Y(a2)}" stroke="${dcol}" stroke-width="0.4"/>`)
+    P.push(`<line x1="${X(dm.b)}" y1="${Y(dm.b)}" x2="${X(b2)}" y2="${Y(b2)}" stroke="${dcol}" stroke-width="0.4"/>`)
+    const ang = Math.atan2(b2.y - a2.y, b2.x - a2.x) * 180 / Math.PI, aa = (ang > 90 || ang < -90) ? ang + 180 : ang
+    P.push(`<text x="${X(m)}" y="${(Y(m) - 2).toFixed(1)}" font-size="8" fill="${dcol}" text-anchor="middle" transform="rotate(${aa.toFixed(1)} ${X(m)} ${Y(m)})">${esc(fmtFt(dist(dm.a, dm.b)))}</text>`)
+  }
+  for (const w of vw) {
+    const L = dist(w.a, w.b); if (L < 1) continue
+    const m = add(mul(add(w.a, w.b), 0.5), mul(perp(norm(sub(w.b, w.a))), 0.6))
+    const ang = Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x) * 180 / Math.PI, a2 = (ang > 90 || ang < -90) ? ang + 180 : ang
+    P.push(`<text x="${X(m)}" y="${Y(m)}" font-size="8" fill="#374151" text-anchor="middle" transform="rotate(${a2.toFixed(1)} ${X(m)} ${Y(m)})">${esc(fmtFt(L))}</text>`)
+  }
+  for (const r of rooms) {
+    if (!vis(r.layer)) continue
+    P.push(`<text x="${X(r.at)}" y="${Y(r.at)}" font-size="9" font-weight="bold" fill="#111827" text-anchor="middle">${esc(r.name)}</text>`)
+    P.push(`<text x="${X(r.at)}" y="${(Y(r.at) + 11).toFixed(1)}" font-size="8" fill="#374151" text-anchor="middle">${esc(fmtFt(r.w) + ' x ' + fmtFt(r.h))}</text>`)
+  }
+  for (const l of labels) { if (!vis(l.layer)) continue; P.push(`<text x="${X(l.at)}" y="${Y(l.at)}" font-size="9" font-weight="bold" fill="${lc(l.layer)}" text-anchor="middle">${esc(l.text)}</text>`) }
+  // drafting grid: 1-ft lines, heavier every 5 ft (same as the editor), aligned to the plan's feet.
+  // Drawn under everything and switched on/off on the print page.
+  const G: string[] = []
+  const gx0 = Math.floor(x0 - pad / ppf), gx1 = Math.ceil(x0 + (W - pad) / ppf)
+  const gy0 = Math.floor(y0 - pad / ppf), gy1 = Math.ceil(y0 + (H - pad) / ppf)
+  if (gx1 - gx0 < 600 && gy1 - gy0 < 600) {
+    const gl = (major: boolean) => major ? 'stroke="#9ca3af" stroke-width="0.7"' : 'stroke="#d1d5db" stroke-width="0.4"'
+    for (let gx = gx0; gx <= gx1; gx += GRID_FT) { const px = X({ x: gx, y: 0 }); G.push(`<line x1="${px}" y1="0" x2="${px}" y2="${H.toFixed(0)}" ${gl(gx % 5 === 0)}/>`) }
+    for (let gy = gy0; gy <= gy1; gy += GRID_FT) { const py = Y({ x: 0, y: gy }); G.push(`<line x1="0" y1="${py}" x2="${W.toFixed(0)}" y2="${py}" ${gl(gy % 5 === 0)}/>`) }
+  }
+  const svg = `<svg width="${W.toFixed(0)}" height="${H.toFixed(0)}" viewBox="0 0 ${W.toFixed(0)} ${H.toFixed(0)}" xmlns="http://www.w3.org/2000/svg"><g id="grid"${opts.grid ? '' : ' style="display:none"'}>${G.join('')}</g>${P.join('')}</svg>`
+  return { svg, W, H, scale: chosen.l }
+}
+
 export default function FloorPlanner({ value, onChange }: FloorPlannerProps = {}) {
   const [walls, setWalls] = useState<Wall[]>(() => cleanWalls(value?.walls))
   const [openings, setOpenings] = useState<Opening[]>(value?.openings || [])
@@ -832,103 +939,10 @@ export default function FloorPlanner({ value, onChange }: FloorPlannerProps = {}
   // ── PDF export — a print-ready sheet at a real architectural scale + title block.
   // Drawn in CSS px at 96 px/in so the browser prints at true scale (Save as PDF).
   function exportPDF() {
-    if (!walls.length) { alert('Draw or import a plan first.'); return }
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
-    const see = (p: Pt) => { if (p.x < x0) x0 = p.x; if (p.y < y0) y0 = p.y; if (p.x > x1) x1 = p.x; if (p.y > y1) y1 = p.y }
-    walls.forEach(w => { see(w.a); see(w.b) }); labels.forEach(l => see(l.at)); rooms.forEach(r => see(r.at))
-    fixtures.forEach(f => see(f.at)); dims.forEach(d => { see(d.a); see(d.b) }); wires.forEach(wr => wr.pts.forEach(see))
-    const bw = Math.max(1, x1 - x0), bh = Math.max(1, y1 - y0)
-    const SCALES = [
-      { v: 0.25, l: '1/4" = 1\'-0"' }, { v: 0.1875, l: '3/16" = 1\'-0"' }, { v: 0.125, l: '1/8" = 1\'-0"' },
-      { v: 0.09375, l: '3/32" = 1\'-0"' }, { v: 0.0625, l: '1/16" = 1\'-0"' }, { v: 0.03125, l: '1/32" = 1\'-0"' },
-    ]
-    const DPI = 96, maxW = 9.4 * DPI, maxH = 6.5 * DPI
-    let chosen = SCALES[SCALES.length - 1]
-    for (const s of SCALES) { if (bw * s.v * DPI <= maxW && bh * s.v * DPI <= maxH) { chosen = s; break } }
-    const ppf = chosen.v * DPI, pad = 0.4 * DPI
-    const W = bw * ppf + pad * 2, H = bh * ppf + pad * 2
-    const X = (p: Pt) => +((p.x - x0) * ppf + pad).toFixed(1)
-    const Y = (p: Pt) => +((p.y - y0) * ppf + pad).toFixed(1)
-    const wpx = Math.max(2, wallThick * ppf)
-    const pFace = Math.min(2.5, Math.max(0.7, wpx * 0.16)), pInner = Math.max(0.4, wpx - 2 * pFace)
+    const sheet = planSheetSvg({ walls, openings, rooms, labels, fixtures, dims, wires, wallThick, wallStyle }, { vis })
+    if (!sheet) { alert('Draw or import a plan first.'); return }
+    const { svg } = sheet, chosen = { l: sheet.scale }
     const esc = (s: string) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    const lc = (l?: TradeLayer) => (l && l !== 'arch') ? LAYER_INFO[l].color : '#111827'
-    const vw = walls.filter(w => vis(w.layer))   // visible walls only (print what's shown)
-    const P: string[] = []
-    for (const w of vw) { const dash = w.layer === 'demo' ? ` stroke-dasharray="${(wpx * 1.4).toFixed(1)} ${(wpx).toFixed(1)}"` : ''
-      P.push(`<line x1="${X(w.a)}" y1="${Y(w.a)}" x2="${X(w.b)}" y2="${Y(w.b)}" stroke="${lc(w.layer)}" stroke-width="${wpx.toFixed(1)}" stroke-linecap="round"${dash}/>`) }
-    if (wallStyle === 'outline') for (const w of vw) { if (w.layer === 'demo') continue
-      P.push(`<line x1="${X(w.a)}" y1="${Y(w.a)}" x2="${X(w.b)}" y2="${Y(w.b)}" stroke="#fff" stroke-width="${pInner.toFixed(1)}" stroke-linecap="round"/>`) }
-    for (const o of openings) {
-      const wl = walls.find(w => w.id === o.wallId); if (!wl || !vis(wl.layer)) continue
-      const u = norm(sub(wl.b, wl.a)), c = add(wl.a, mul(sub(wl.b, wl.a), o.t)), half = o.width / 2
-      const j1 = sub(c, mul(u, half)), j2 = add(c, mul(u, half)), n = mul(perp(u), o.flip ? -1 : 1)
-      P.push(`<line x1="${X(j1)}" y1="${Y(j1)}" x2="${X(j2)}" y2="${Y(j2)}" stroke="#fff" stroke-width="${(wpx + 1).toFixed(1)}"/>`)
-      if (wallStyle === 'outline') { const jd = perp(u), ht = wallThick / 2; for (const j of [j1, j2]) { const q1 = add(j, mul(jd, ht)), q2 = sub(j, mul(jd, ht)); P.push(`<line x1="${X(q1)}" y1="${Y(q1)}" x2="${X(q2)}" y2="${Y(q2)}" stroke="#111827" stroke-width="${pFace.toFixed(1)}" stroke-linecap="round"/>`) } }
-      const hp = o.hinge ? j2 : j1, lp = o.hinge ? j1 : j2
-      if (o.kind === 'door') {
-        const tip = add(hp, mul(n, o.width))
-        const a0 = Math.atan2(lp.y - hp.y, lp.x - hp.x), a1 = Math.atan2(tip.y - hp.y, tip.x - hp.x)
-        let dl = a1 - a0; while (dl > Math.PI) dl -= 2 * Math.PI; while (dl < -Math.PI) dl += 2 * Math.PI
-        const pts: string[] = []
-        for (let i = 0; i <= 16; i++) { const a = a0 + dl * (i / 16); const pp = { x: hp.x + o.width * Math.cos(a), y: hp.y + o.width * Math.sin(a) }; pts.push(`${X(pp)},${Y(pp)}`) }
-        P.push(`<line x1="${X(hp)}" y1="${Y(hp)}" x2="${X(tip)}" y2="${Y(tip)}" stroke="#111827" stroke-width="1"/>`)
-        P.push(`<polyline points="${pts.join(' ')}" fill="none" stroke="#111827" stroke-width="1"/>`)
-      } else if (o.kind === 'pocket') {
-        const off = mul(perp(u), (o.flip ? -1 : 1) * Math.min(0.2, wallThick * 0.35))
-        const s1 = add(j1, off), s2 = add(j2, off), pk = add(lp, mul(sub(lp, hp), 0.9 / (o.width || 1)))
-        P.push(`<line x1="${X(s1)}" y1="${Y(s1)}" x2="${X(s2)}" y2="${Y(s2)}" stroke="#111827" stroke-width="2"/>`)
-        P.push(`<line x1="${X(add(lp, off))}" y1="${Y(add(lp, off))}" x2="${X(add(pk, off))}" y2="${Y(add(pk, off))}" stroke="#111827" stroke-width="1" stroke-dasharray="4 2"/>`)
-      } else {
-        P.push(`<line x1="${X(j1)}" y1="${Y(j1)}" x2="${X(j2)}" y2="${Y(j2)}" stroke="#111827" stroke-width="1.5"/>`)
-      }
-    }
-    for (const f of fixtures) {
-      if (!vis(f.layer)) continue
-      const col = lc(f.layer)
-      for (const pl of fixtureWorldPolys(f)) P.push(`<polyline points="${pl.map(p => `${X(p)},${Y(p)}`).join(' ')}" fill="none" stroke="${col}" stroke-width="1"/>`)
-      const glyph = FIX_GLYPH[f.kind]
-      if (glyph) { const g = X(f.at), gy = Y(f.at); P.push(`<text x="${g}" y="${gy}" font-size="${(Math.min(f.w, f.h) * 0.5 * ppf).toFixed(1)}" font-weight="bold" fill="${col}" text-anchor="middle" dominant-baseline="central">${esc(glyph)}</text>`) }
-    }
-    // wiring runs
-    for (const wr of wires) {
-      if (!vis(wr.layer) || wr.pts.length < 2) continue
-      P.push(`<polyline points="${wr.pts.map(p => `${X(p)},${Y(p)}`).join(' ')}" fill="none" stroke="${lc(wr.layer)}" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>`)
-    }
-    for (const dm of dims) {
-      if (!vis(dm.layer)) continue
-      const dcol = lc(dm.layer)
-      const u = norm(sub(dm.b, dm.a)), n = perp(u)
-      const a2 = add(dm.a, mul(n, dm.off)), b2 = add(dm.b, mul(n, dm.off)), m = mul(add(a2, b2), 0.5)
-      P.push(`<line x1="${X(a2)}" y1="${Y(a2)}" x2="${X(b2)}" y2="${Y(b2)}" stroke="${dcol}" stroke-width="0.8"/>`)
-      P.push(`<line x1="${X(dm.a)}" y1="${Y(dm.a)}" x2="${X(a2)}" y2="${Y(a2)}" stroke="${dcol}" stroke-width="0.4"/>`)
-      P.push(`<line x1="${X(dm.b)}" y1="${Y(dm.b)}" x2="${X(b2)}" y2="${Y(b2)}" stroke="${dcol}" stroke-width="0.4"/>`)
-      const ang = Math.atan2(b2.y - a2.y, b2.x - a2.x) * 180 / Math.PI, aa = (ang > 90 || ang < -90) ? ang + 180 : ang
-      P.push(`<text x="${X(m)}" y="${(Y(m) - 2).toFixed(1)}" font-size="8" fill="${dcol}" text-anchor="middle" transform="rotate(${aa.toFixed(1)} ${X(m)} ${Y(m)})">${esc(fmtFt(dist(dm.a, dm.b)))}</text>`)
-    }
-    for (const w of vw) {
-      const L = dist(w.a, w.b); if (L < 1) continue
-      const m = add(mul(add(w.a, w.b), 0.5), mul(perp(norm(sub(w.b, w.a))), 0.6))
-      const ang = Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x) * 180 / Math.PI, a2 = (ang > 90 || ang < -90) ? ang + 180 : ang
-      P.push(`<text x="${X(m)}" y="${Y(m)}" font-size="8" fill="#374151" text-anchor="middle" transform="rotate(${a2.toFixed(1)} ${X(m)} ${Y(m)})">${esc(fmtFt(L))}</text>`)
-    }
-    for (const r of rooms) {
-      if (!vis(r.layer)) continue
-      P.push(`<text x="${X(r.at)}" y="${Y(r.at)}" font-size="9" font-weight="bold" fill="#111827" text-anchor="middle">${esc(r.name)}</text>`)
-      P.push(`<text x="${X(r.at)}" y="${(Y(r.at) + 11).toFixed(1)}" font-size="8" fill="#374151" text-anchor="middle">${esc(fmtFt(r.w) + ' x ' + fmtFt(r.h))}</text>`)
-    }
-    for (const l of labels) { if (!vis(l.layer)) continue; P.push(`<text x="${X(l.at)}" y="${Y(l.at)}" font-size="9" font-weight="bold" fill="${lc(l.layer)}" text-anchor="middle">${esc(l.text)}</text>`) }
-    // drafting grid: 1-ft lines, heavier every 5 ft (same as the editor), aligned to the plan's feet.
-    // Drawn under everything and switched on/off on the print page.
-    const G: string[] = []
-    const gx0 = Math.floor(x0 - pad / ppf), gx1 = Math.ceil(x0 + (W - pad) / ppf)
-    const gy0 = Math.floor(y0 - pad / ppf), gy1 = Math.ceil(y0 + (H - pad) / ppf)
-    if (gx1 - gx0 < 600 && gy1 - gy0 < 600) {
-      const gl = (major: boolean) => major ? 'stroke="#9ca3af" stroke-width="0.7"' : 'stroke="#d1d5db" stroke-width="0.4"'
-      for (let gx = gx0; gx <= gx1; gx += GRID_FT) { const px = X({ x: gx, y: 0 }); G.push(`<line x1="${px}" y1="0" x2="${px}" y2="${H.toFixed(0)}" ${gl(gx % 5 === 0)}/>`) }
-      for (let gy = gy0; gy <= gy1; gy += GRID_FT) { const py = Y({ x: 0, y: gy }); G.push(`<line x1="0" y1="${py}" x2="${W.toFixed(0)}" y2="${py}" ${gl(gy % 5 === 0)}/>`) }
-    }
-    const svg = `<svg width="${W.toFixed(0)}" height="${H.toFixed(0)}" viewBox="0 0 ${W.toFixed(0)} ${H.toFixed(0)}" xmlns="http://www.w3.org/2000/svg"><g id="grid" style="display:none">${G.join('')}</g>${P.join('')}</svg>`
     const today = new Date().toLocaleDateString()
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Floor Plan</title><style>
 @page{size:letter landscape;margin:0.4in}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#111}

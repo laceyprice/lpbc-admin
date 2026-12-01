@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getGoogleRefreshToken } from '@/lib/google-token'
 export const dynamic = 'force-dynamic'
+export const maxDuration = 120
+import { createServerClient } from '@/lib/supabase'
+
+// Mail servers commonly refuse messages over ~25 MB, and attachments grow by a third when
+// encoded, so keep the files themselves to 18 MB. Bigger things go as download links.
+const MAX_ATTACH_BYTES = 18 * 1024 * 1024
 
 // Gmail-backed inbox API for Lacey@LaceyNPrice.com
 //
@@ -174,6 +180,11 @@ export async function GET(req: NextRequest) {
   }
 }
 
+// Non-ASCII header text (an em dash in a subject, an accented name) must be RFC 2047 encoded
+// or mail clients show it garbled.
+const encHeader = (v: string) => /[^\x20-\x7e]/.test(v) ? `=?UTF-8?B?${Buffer.from(v, 'utf-8').toString('base64')}?=` : v
+const b64wrap = (s: string) => Buffer.from(s, 'utf-8').toString('base64').replace(/(.{76})/g, '$1\r\n')
+
 // Build an RFC 2822 multipart MIME message with optional attachments
 function buildMime(opts: {
   from: string; to: string; cc?: string; bcc?: string; subject: string; html: string;
@@ -189,7 +200,7 @@ function buildMime(opts: {
     `To: ${opts.to}`,
     opts.cc ? `Cc: ${opts.cc}` : '',
     opts.bcc ? `Bcc: ${opts.bcc}` : '',
-    `Subject: ${opts.subject}`,
+    `Subject: ${encHeader(opts.subject)}`,
     `Date: ${new Date().toUTCString()}`,
     `MIME-Version: 1.0`,
     opts.inReplyTo ? `In-Reply-To: ${opts.inReplyTo}` : '',
@@ -210,15 +221,15 @@ function buildMime(opts: {
     ``,
     `--${altBoundary}`,
     `Content-Type: text/plain; charset=UTF-8`,
-    `Content-Transfer-Encoding: 7bit`,
+    `Content-Transfer-Encoding: base64`,
     ``,
-    plainText,
+    b64wrap(plainText),
     ``,
     `--${altBoundary}`,
     `Content-Type: text/html; charset=UTF-8`,
-    `Content-Transfer-Encoding: 7bit`,
+    `Content-Transfer-Encoding: base64`,
     ``,
-    opts.html,
+    b64wrap(opts.html),
     ``,
     `--${altBoundary}--`,
   ].join('\r\n')
@@ -233,8 +244,9 @@ function buildMime(opts: {
     ]
     for (const att of opts.attachments!) {
       parts.push(`--${boundary}`)
-      parts.push(`Content-Type: ${att.mimeType}; name="${att.name}"`)
-      parts.push(`Content-Disposition: attachment; filename="${att.name}"`)
+      const fname = encHeader(String(att.name).replace(/["\r\n]/g, ''))
+      parts.push(`Content-Type: ${att.mimeType}; name="${fname}"`)
+      parts.push(`Content-Disposition: attachment; filename="${fname}"`)
       parts.push(`Content-Transfer-Encoding: base64`)
       parts.push(``)
       // Wrap base64 at 76 chars per RFC
@@ -255,7 +267,40 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
     const action = req.nextUrl.searchParams.get('action')
-    const { to, cc, bcc, subject, html, attachments, inReplyTo, threadId, draftId } = body
+    const { to, cc, bcc, subject, html, inReplyTo, threadId, draftId } = body
+    const attachments: { name: string; mimeType: string; base64: string }[] = Array.isArray(body.attachments) ? [...body.attachments] : []
+
+    // Files kept with a job (photos, documents, design images) are attached straight from
+    // storage, so big photos never pass through the browser: storageFiles = [{ path, name, type? }]
+    if (Array.isArray(body.storageFiles) && body.storageFiles.length) {
+      const supabase = createServerClient()
+      let total = attachments.reduce((n, a) => n + Math.floor(String(a.base64 || '').length * 0.75), 0)
+      for (const sf of body.storageFiles.slice(0, 60)) {
+        const path = String(sf?.path || '')
+        if (!path || path.includes('..')) continue
+        const { data, error } = await supabase.storage.from('job-planning').download(path)
+        if (error || !data) return NextResponse.json({ error: `Could not read "${sf?.name || path}" from storage: ${error?.message || 'missing'}` }, { status: 400 })
+        const buf = Buffer.from(await data.arrayBuffer())
+        total += buf.length
+        if (total > MAX_ATTACH_BYTES) return NextResponse.json({ error: `The attachments add up to more than ${Math.round(MAX_ATTACH_BYTES / 1048576)} MB, Gmail's limit. Untick some, or send them as links.` }, { status: 413 })
+        attachments.push({ name: String(sf?.name || path.split('/').pop()), mimeType: String(sf?.type || data.type || 'application/octet-stream'), base64: buf.toString('base64') })
+      }
+    }
+
+    // Job files too big to attach (videos, large sets) go in as download links valid for 30 days:
+    // storageLinks = [{ path, name }]
+    let fullHtml = String(html || '')
+    if (Array.isArray(body.storageLinks) && body.storageLinks.length) {
+      const supabase = createServerClient()
+      const rows: string[] = []
+      for (const sl of body.storageLinks.slice(0, 60)) {
+        const path = String(sl?.path || '')
+        if (!path || path.includes('..')) continue
+        const { data } = await supabase.storage.from('job-planning').createSignedUrl(path, 60 * 60 * 24 * 30, { download: String(sl?.name || true) })
+        if (data?.signedUrl) rows.push(`<li><a href="${data.signedUrl}">${String(sl?.name || path.split('/').pop()).replace(/[<>&"]/g, '')}</a></li>`)
+      }
+      if (rows.length) fullHtml += `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#111;margin-top:16px"><strong>Files to download</strong> (links work for 30 days):<ul>${rows.join('')}</ul></div>`
+    }
 
     const gmail = await getGmail()
     const fromEmail = process.env.RESEND_FROM_EMAIL || 'Lacey@LaceyNPrice.com'
@@ -263,12 +308,15 @@ export async function POST(req: NextRequest) {
 
     const mime = buildMime({
       from, to: to || '', cc, bcc, subject: subject || '(no subject)',
-      html: html || '',
+      html: fullHtml,
       attachments,
       inReplyTo,
       references: inReplyTo,
     })
 
+    // Over ~5 MB Gmail needs the message uploaded as a file instead of inline (allows up to 35 MB)
+    const big = Buffer.byteLength(mime, 'utf-8') > 4_500_000
+    const media = { mimeType: 'message/rfc822', body: mime }
     const encoded = Buffer.from(mime, 'utf-8')
       .toString('base64')
       .replace(/\+/g, '-')
@@ -285,10 +333,12 @@ export async function POST(req: NextRequest) {
         })
         return NextResponse.json({ draftId: updated.data.id, messageId: updated.data.message?.id, ok: true })
       } else {
-        const created = await gmail.users.drafts.create({
-          userId: 'me',
-          requestBody: { message: { raw: encoded, threadId: threadId || undefined } },
-        })
+        const created = big
+          ? await gmail.users.drafts.create({ userId: 'me', requestBody: { message: { threadId: threadId || undefined } }, media })
+          : await gmail.users.drafts.create({
+              userId: 'me',
+              requestBody: { message: { raw: encoded, threadId: threadId || undefined } },
+            })
         return NextResponse.json({ draftId: created.data.id, messageId: created.data.message?.id, ok: true })
       }
     }
@@ -305,10 +355,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ id: sent.data.id, threadId: sent.data.threadId, ok: true })
     }
 
-    const sent = await gmail.users.messages.send({
-      userId: 'me',
-      requestBody: { raw: encoded, threadId: threadId || undefined },
-    })
+    const sent = big
+      ? await gmail.users.messages.send({ userId: 'me', requestBody: { threadId: threadId || undefined }, media })
+      : await gmail.users.messages.send({
+          userId: 'me',
+          requestBody: { raw: encoded, threadId: threadId || undefined },
+        })
     return NextResponse.json({ id: sent.data.id, threadId: sent.data.threadId, ok: true })
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 })

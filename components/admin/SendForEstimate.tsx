@@ -6,10 +6,62 @@
 //  3. A ready email draft to review and edit, then Save to Gmail Drafts or Send.
 // Our own prices are never put in the email.
 import { useEffect, useMemo, useState } from 'react'
-import { X, Loader2, Send, Mail, ChevronDown, ChevronRight, UserCheck, UserPlus, ArrowLeft, ExternalLink } from 'lucide-react'
+import { X, Loader2, Send, Mail, ChevronDown, ChevronRight, UserCheck, UserPlus, ArrowLeft, ExternalLink, Paperclip, Link2 } from 'lucide-react'
 import { BUSINESS } from '@/lib/business'
+import { planSheetSvg, type PlanDoc } from './FloorPlanner'
+import type { DesignData } from './DesignStudio'
 
 export type QuoteLine = { category: string; notes?: string; section?: string }
+type JobFile = { path: string; name: string; type: string; size: number }
+
+// Everything in the planner that can go with the email.
+//  plan = a floor-plan sheet, sent as a PNG drawn here
+//  file = a stored job file, attached by the server (or a 30-day download link if too big)
+//  url  = a link written into the email (selected finishes, Google Drive files)
+type Item = { key: string; group: string; label: string; kind: 'plan' | 'file' | 'url'; doc?: PlanDoc; path?: string; type?: string; size?: number; url?: string }
+const ATTACH_LIMIT = 18 * 1024 * 1024          // same as the server: keeps the message under ~25 MB
+const GUESS_IMAGE = 1.5 * 1024 * 1024          // design images don't record their size
+const PLAN_PNG = 0.3 * 1024 * 1024
+const extOf = (p: string) => (p.match(/\.([a-z0-9]{2,5})$/i)?.[1] || '').toLowerCase()
+const mimeFromExt = (p: string) => ({ jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', heic: 'image/heic', pdf: 'application/pdf' } as Record<string, string>)[extOf(p)] || ''
+const withExt = (name: string, path: string) => extOf(name) || !extOf(path) ? name : `${name}.${extOf(path)}`
+const isVideo = (it: Item) => /^video\//.test(it.type || '') || /^(mp4|mov|m4v|avi|webm)$/.test(extOf(it.path || ''))
+const mb = (n: number) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`
+
+function buildItems(design: DesignData | undefined, files: JobFile[], driveFiles: any[]): Item[] {
+  const out: Item[] = []
+  const sheets = design?.floorplans?.length ? design.floorplans : design?.floorplan ? [{ id: 'fp_1', name: 'Floor Plan 1', doc: design.floorplan }] : []
+  for (const s of sheets) if (s.doc?.walls?.length) out.push({ key: 'plan:' + s.id, group: 'Floor plans', label: s.name || 'Floor plan', kind: 'plan', doc: s.doc })
+  for (const f of files) if (f?.path) out.push({ key: 'file:' + f.path, group: 'Photos & documents', label: f.name, kind: 'file', path: f.path, type: f.type, size: f.size })
+  for (const b of design?.board || []) if (b?.path) out.push({ key: 'file:' + b.path, group: 'Design', label: withExt(b.label || b.name || 'Design image', b.path), kind: 'file', path: b.path, type: mimeFromExt(b.path) })
+  for (const s of design?.sketches || []) if (s?.path) out.push({ key: 'file:' + s.path, group: 'Design', label: withExt(s.name || 'Sketch', s.path), kind: 'file', path: s.path, type: mimeFromExt(s.path) })
+  ;(design?.comparisons || []).forEach((c, i) => {
+    for (const [p, w] of [[c.before_path, 'before'], [c.after_path, 'after']] as const)
+      if (p) out.push({ key: 'file:' + p, group: 'Design', label: withExt(`${c.note || 'Comparison ' + (i + 1)} (${w})`, p), kind: 'file', path: p, type: mimeFromExt(p) })
+  })
+  for (const l of design?.finish_links || []) if (l?.url) out.push({ key: 'url:' + l.id, group: 'Selected finishes', label: [l.room, l.label || l.category].filter(Boolean).join(' — ') || l.url, kind: 'url', url: l.url })
+  for (const d of driveFiles || []) if (d?.webViewLink && d.mimeType !== 'application/vnd.google-apps.folder') out.push({ key: 'url:' + d.id, group: 'Google Drive', label: d.name, kind: 'url', url: d.webViewLink })
+  const seen = new Set<string>()
+  return out.filter(it => !seen.has(it.key) && !!seen.add(it.key))
+}
+
+// Draw a floor-plan sheet to a PNG (2x for sharp printing) with its name underneath.
+async function planToPng(doc: PlanDoc, name: string): Promise<{ name: string; mimeType: string; base64: string } | null> {
+  const sheet = planSheetSvg(doc)
+  if (!sheet) return null
+  const url = URL.createObjectURL(new Blob([sheet.svg], { type: 'image/svg+xml' }))
+  try {
+    const img = await new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Could not draw the floor plan')); i.src = url })
+    const k = 2, foot = 34, W = Math.max(sheet.W, 420)
+    const cv = document.createElement('canvas'); cv.width = W * k; cv.height = (sheet.H + foot) * k
+    const g = cv.getContext('2d')!
+    g.scale(k, k); g.fillStyle = '#fff'; g.fillRect(0, 0, W, sheet.H + foot)
+    g.drawImage(img, (W - sheet.W) / 2, 0, sheet.W, sheet.H)
+    g.fillStyle = '#111'; g.font = 'bold 13px Arial'; g.fillText(name, 12, sheet.H + 21)
+    g.font = '11px Arial'; g.fillStyle = '#555'; const right = BUSINESS.name; g.fillText(right, W - 12 - g.measureText(right).width, sheet.H + 21)
+    return { name: `${name.replace(/[\\/:*?"<>|]/g, '').trim() || 'Floor plan'}.png`, mimeType: 'image/png', base64: cv.toDataURL('image/png').split(',')[1] }
+  } finally { URL.revokeObjectURL(url) }
+}
 type Sub = { id: string; name: string; business_name?: string | null; trade?: string | null; email?: string | null; phone?: string | null }
 
 // Trades you can pick on the person; matched to the budget sections below.
@@ -34,7 +86,10 @@ const digits = (s?: string | null) => String(s || '').replace(/\D/g, '').slice(-
 const low = (s?: string | null) => String(s || '').trim().toLowerCase()
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-export default function SendForEstimate({ open, onClose, jobTitle, address, city, description, measurements, lines, presetSection }: {
+export default function SendForEstimate({ open, onClose, jobTitle, address, city, description, measurements, lines, presetSection, design, files = [], driveFiles = [] }: {
+  design?: DesignData
+  files?: JobFile[]
+  driveFiles?: any[]
   open: boolean
   onClose: () => void
   jobTitle: string
@@ -61,6 +116,24 @@ export default function SendForEstimate({ open, onClose, jobTitle, address, city
   const [error, setError] = useState('')
   const [done, setDone] = useState<'' | 'draft' | 'sent'>('')
   const [savedNote, setSavedNote] = useState('')
+  const [incl, setIncl] = useState<Set<string>>(new Set())                 // item keys to include
+  const [planPngs, setPlanPngs] = useState<Array<{ name: string; mimeType: string; base64: string }>>([])
+
+  const items = useMemo(() => buildItems(design, files, driveFiles), [design, files, driveFiles])
+  const groups = useMemo(() => Array.from(new Set(items.map(i => i.group))), [items])
+  // what gets attached vs sent as a link, in order, within the size limit
+  const plan = useMemo(() => {
+    let used = 0
+    const attach: Item[] = [], link: Item[] = [], urls: Item[] = []
+    for (const it of items) {
+      if (!incl.has(it.key)) continue
+      if (it.kind === 'url') { urls.push(it); continue }
+      const size = it.kind === 'plan' ? PLAN_PNG : (it.size || GUESS_IMAGE)
+      if (it.kind === 'file' && (isVideo(it) || used + size > ATTACH_LIMIT)) { link.push(it); continue }
+      used += size; attach.push(it)
+    }
+    return { attach, link, urls, used }
+  }, [items, incl])
 
   // sections in budget order, each with its line indices
   const sections = useMemo(() => {
@@ -75,7 +148,9 @@ export default function SendForEstimate({ open, onClose, jobTitle, address, city
     if (!open) return
     setSubId(null); setWho({ name: '', business_name: '', trade: '', phone: '', email: '' })
     setStep('form'); setError(''); setDone(''); setSavedNote(''); setBusy(''); setDueBy('')
-    setQuoteType('install'); setIncludeOverview(true); setExpanded(new Set())
+    setQuoteType('install'); setIncludeOverview(true); setExpanded(new Set()); setPlanPngs([])
+    // everything in the planner goes by default, except Drive links (the sub may not have access)
+    setIncl(new Set(items.filter(i => i.group !== 'Google Drive').map(i => i.key)))
     if (presetSection) { setMode('trades'); pickSections([presetSection]) }
     else { setMode('trades'); setPicked(new Set()) }
     fetch('/api/subcontractors').then(r => r.json()).then(d => setSubs(Array.isArray(d?.subs) ? d.subs : [])).catch(() => {})
@@ -139,7 +214,16 @@ export default function SendForEstimate({ open, onClose, jobTitle, address, city
       out.push('', `Scope — ${s.name}:`)
       for (const i of ids) { const l = lines[i]; out.push(`  • ${l.category}${l.notes?.trim() ? ' — ' + l.notes.trim() : ''}`) }
     }
-    out.push('', `Please include a breakdown of labor and materials, your earliest start date and how long the work will take. Plans and photos are available — just reply to this email and I'll send them over.`)
+    if (plan.attach.length) {
+      out.push('', 'Attached:')
+      for (const it of plan.attach) out.push(`  • ${it.kind === 'plan' ? it.label + ' (floor plan)' : it.label}`)
+    }
+    if (plan.link.length) out.push('', `Larger files (${plan.link.map(i => i.label).join(', ')}) are linked for download at the bottom of this email.`)
+    const finishes = plan.urls.filter(u => u.group === 'Selected finishes'), drive = plan.urls.filter(u => u.group !== 'Selected finishes')
+    if (finishes.length) { out.push('', 'Selected finishes / products:'); for (const u of finishes) out.push(`  • ${u.label}: ${u.url}`) }
+    if (drive.length) { out.push('', 'More project files:'); for (const u of drive) out.push(`  • ${u.label}: ${u.url}`) }
+    const anything = plan.attach.length || plan.link.length || plan.urls.length
+    out.push('', `Please include a breakdown of labor and materials, your earliest start date and how long the work will take.${anything ? ' If you need anything else, just reply to this email.' : ' Plans and photos are available — just reply to this email and I\'ll send them over.'}`)
     out.push('', 'Thank you,', BUSINESS.owner, BUSINESS.name, BUSINESS.phone)
     const subj = `Quote request: ${jobTitle || 'new project'}${mode === 'trades' && chosenSections.length ? ' — ' + chosenSections.join(', ') : ''}`
     return { to: who.email.trim(), subject: subj, body: out.join('\n') }
@@ -172,7 +256,13 @@ export default function SendForEstimate({ open, onClose, jobTitle, address, city
     if (!/^\S+@\S+\.\S+$/.test(who.email.trim())) return setError('Enter a valid email address.')
     if (!chosenIdx.length) return setError(lines.length ? 'Pick at least one trade or line to quote.' : 'This job has no budget lines yet. Add them under Estimate first.')
     setBusy('prep')
-    try { setSavedNote(await saveSub()); setDraft(buildDraft()); setStep('draft') }
+    try {
+      setSavedNote(await saveSub())
+      const pngs = []
+      for (const it of plan.attach) if (it.kind === 'plan' && it.doc) { const p = await planToPng(it.doc, it.label); if (p) pngs.push(p) }
+      setPlanPngs(pngs)
+      setDraft(buildDraft()); setStep('draft')
+    }
     catch (e: any) { setError(e?.message || String(e)) }
     finally { setBusy('') }
   }
@@ -186,7 +276,12 @@ export default function SendForEstimate({ open, onClose, jobTitle, address, city
       const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#111">${esc(draft.body).replace(/\n/g, '<br>')}</div>`
       const r = await fetch('/api/email' + (kind === 'draft' ? '?action=draft' : ''), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to: draft.to.trim(), subject: draft.subject.trim(), html }),
+        body: JSON.stringify({
+          to: draft.to.trim(), subject: draft.subject.trim(), html,
+          attachments: planPngs,
+          storageFiles: plan.attach.filter(i => i.kind === 'file').map(i => ({ path: i.path, name: i.label, type: i.type || undefined })),
+          storageLinks: plan.link.map(i => ({ path: i.path, name: i.label })),
+        }),
       })
       const d = await r.json().catch(() => ({}))
       if (!r.ok || d.error) throw new Error(d.error || `Gmail refused it (${r.status})`)
@@ -306,6 +401,59 @@ export default function SendForEstimate({ open, onClose, jobTitle, address, city
                 Include the job description and measurements
               </label>
             </section>
+
+            {/* ── files ── */}
+            <section>
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-sm font-bold text-gray-800">Include with the email</h3>
+                {items.length > 0 && (
+                  <span className="text-[11px] text-gray-400">{plan.attach.length} attached · about {mb(plan.used)} of {mb(ATTACH_LIMIT)}</span>
+                )}
+              </div>
+              {items.length === 0
+                ? <p className="text-xs text-gray-400">Nothing in this job yet: no floor plans, photos, documents or design items.</p>
+                : (
+                  <div className="border border-gray-100 rounded-xl divide-y divide-gray-100">
+                    {groups.map(gname => {
+                      const gi = items.filter(i => i.group === gname)
+                      const n = gi.filter(i => incl.has(i.key)).length
+                      const all = n === gi.length, isOpen = expanded.has('files:' + gname)
+                      return (
+                        <div key={gname}>
+                          <div className="flex items-center gap-2 px-3 py-2">
+                            <input type="checkbox" checked={all} ref={el => { if (el) el.indeterminate = n > 0 && !all }}
+                              onChange={() => setIncl(prev => { const nx = new Set(prev); gi.forEach(i => all ? nx.delete(i.key) : nx.add(i.key)); return nx })} />
+                            <button type="button" onClick={() => setExpanded(prev => { const nx = new Set(prev); isOpen ? nx.delete('files:' + gname) : nx.add('files:' + gname); return nx })}
+                              className="flex-1 flex items-center gap-1 text-left text-sm font-semibold text-gray-800">
+                              {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />} {gname}
+                              <span className="text-xs font-normal text-gray-400">{n}/{gi.length}</span>
+                            </button>
+                          </div>
+                          {isOpen && (
+                            <div className="pl-9 pr-3 pb-2 space-y-1">
+                              {gname === 'Google Drive' && <p className="text-[11px] text-amber-700">Sent as links. They only open for people the Drive folder is shared with.</p>}
+                              {gi.map(it => {
+                                const asLink = plan.link.includes(it)
+                                return (
+                                  <label key={it.key} className="flex items-start gap-2 text-xs text-gray-600 cursor-pointer">
+                                    <input type="checkbox" className="mt-0.5" checked={incl.has(it.key)}
+                                      onChange={() => setIncl(prev => { const nx = new Set(prev); nx.has(it.key) ? nx.delete(it.key) : nx.add(it.key); return nx })} />
+                                    <span className="flex-1 min-w-0 break-words">
+                                      <span className="text-gray-800">{it.label}</span>
+                                      {it.size ? <span className="text-gray-400"> · {mb(it.size)}</span> : null}
+                                      {incl.has(it.key) && (it.kind === 'url' || asLink) && <span className="text-blue-600"> · {asLink ? (isVideo(it) ? 'video: sent as a download link' : 'too big to attach: sent as a link') : 'link'}</span>}
+                                    </span>
+                                  </label>
+                                )
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+            </section>
           </>)}
 
           {step === 'draft' && (
@@ -327,6 +475,12 @@ export default function SendForEstimate({ open, onClose, jobTitle, address, city
                 <div><label className={lbl}>Message</label>
                   <textarea className={inp + ' font-mono text-[13px] leading-relaxed'} rows={18} value={draft.body} onChange={e => setDraft(d => ({ ...d, body: e.target.value }))} />
                 </div>
+                {(plan.attach.length > 0 || plan.link.length > 0) && (
+                  <div className="text-xs text-gray-600 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2 space-y-1">
+                    {plan.attach.length > 0 && <p className="flex items-start gap-1.5"><Paperclip size={12} className="mt-0.5 flex-shrink-0" /> {plan.attach.length} attachment{plan.attach.length === 1 ? '' : 's'} (about {mb(plan.used)}): {plan.attach.map(i => i.kind === 'plan' ? i.label + '.png' : i.label).join(', ')}</p>}
+                    {plan.link.length > 0 && <p className="flex items-start gap-1.5"><Link2 size={12} className="mt-0.5 flex-shrink-0" /> Added as download links when it goes out: {plan.link.map(i => i.label).join(', ')}</p>}
+                  </div>
+                )}
               </section>
             )
           )}

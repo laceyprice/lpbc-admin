@@ -2311,6 +2311,9 @@ export default function PlanJobPage() {
         open={quoteFor !== null}
         onClose={() => setQuoteFor(null)}
         presetSection={quoteFor || null}
+        design={design}
+        files={attachments}
+        driveFiles={driveFiles}
         jobTitle={title}
         address={worksiteOptions.find(w => w.id === worksiteId)?.address}
         city={worksiteOptions.find(w => w.id === worksiteId)?.city}
