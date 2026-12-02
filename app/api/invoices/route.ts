@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 export const dynamic = 'force-dynamic'
 import { createServerClient } from '@/lib/supabase'
 import { basicGrammarFix, generateInvoiceNumber } from '@/lib/utils'
+import { findWorksiteByAddress } from '@/lib/worksite-merge'
 
 // Create or update a contact from an invoice's customer fields, so every
 // invoiced customer becomes a reusable contact (auto-fill). Works for
@@ -49,16 +50,13 @@ async function cityForAddress(supabase: any, address?: string | null): Promise<s
 }
 
 // Auto-upsert a worksite when an invoice has a job_address.
-// No-op if no address provided or if a worksite with the same address already exists.
+// Reuses the worksite with the same street address + unit (lib/worksite-merge.ts) instead of making a copy.
 async function ensureWorksite(supabase: any, opts: { job_address?: string | null; jobsite_city?: string | null; customer_name?: string | null; customer_phone?: string | null }) {
   const raw = (opts.job_address || '').trim()
   if (!raw) return
   try {
-    const { data: existing } = await supabase
-      .from('worksites')
-      .select('id')
-      .ilike('address', raw)
-      .maybeSingle()
+    // same street address + unit = same worksite (a ", City" on the end or "Road" vs "Rd" doesn't matter)
+    const existing = await findWorksiteByAddress(supabase, raw)
     if (existing?.id) {
       if (opts.jobsite_city) await supabase.from('worksites').update({ city: opts.jobsite_city }).eq('id', existing.id).is('city', null)
       return existing.id
@@ -66,8 +64,8 @@ async function ensureWorksite(supabase: any, opts: { job_address?: string | null
     const { data: created } = await supabase
       .from('worksites')
       .insert({
-        address: raw,
-        city: opts.jobsite_city || null,
+        address: raw.split(',')[0].trim(),
+        city: opts.jobsite_city || raw.split(',')[1]?.trim() || null,
         state: 'FL',
         notes: opts.customer_name ? `Auto-created from invoice for ${opts.customer_name}` : null,
       })

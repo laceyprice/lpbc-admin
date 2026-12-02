@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 export const dynamic = 'force-dynamic'
 import { createServerClient } from '@/lib/supabase'
+import { normalizeAddressForMatch, findWorksiteByAddress, mergeWorksites, pickSurvivor, duplicateGroups } from '@/lib/worksite-merge'
 
 const BUCKET = 'worksite-photos'
 
@@ -182,7 +183,7 @@ export async function POST(req: NextRequest) {
     // Group invoices by normalized address
     const addressMap: Record<string, any[]> = {}
     for (const inv of invoices || []) {
-      const key = (inv.job_address as string).trim().toLowerCase()
+      const key = normalizeAddressForMatch(inv.job_address as string) || (inv.job_address as string).trim().toLowerCase()
       if (!addressMap[key]) addressMap[key] = []
       addressMap[key].push(inv)
     }
@@ -193,12 +194,8 @@ export async function POST(req: NextRequest) {
       const sample = invList[0]
       const cleanAddress = (sample.job_address as string).trim()
 
-      // Reuse existing worksite if address already exists
-      const { data: existing } = await supabase
-        .from('worksites')
-        .select('id')
-        .ilike('address', cleanAddress)
-        .maybeSingle()
+      // Reuse the worksite with the same street address + unit, if there is one
+      const existing = await findWorksiteByAddress(supabase, cleanAddress)
 
       let worksiteId: string | null = existing?.id || null
 
@@ -297,6 +294,9 @@ export async function POST(req: NextRequest) {
   if (action === 'create-site') {
     const { address, city, state, zip, property_type, notes } = body
     if (!address) return NextResponse.json({ error: 'address required' }, { status: 400 })
+    // one worksite per street address + unit: hand back the existing one instead of a copy
+    const already = await findWorksiteByAddress(supabase, address)
+    if (already) return NextResponse.json({ ...already, existing: true })
     const { data, error } = await supabase.from('worksites').insert({
       address, city, state: state || 'FL', zip, property_type: property_type || 'residential', notes,
     }).select().single()
@@ -316,154 +316,41 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(data, { status: 201 })
   }
 
-  // ── Merge worksites with duplicate (normalized) addresses ───────────────
-  // "171 S Driftwood Bay Unit 104" and "171 S Driftwood Bay Unit 104, Miramar Beach"
-  // collapse into one canonical site. Visits, photos, and bookkeeping refs
-  // re-point to the survivor; duplicates are deleted.
+  // ── Merge worksites that share a street address + unit ──────────────
+  // "171 S Driftwood Bay Unit 104" and "171 S Driftwood Bay Unit 104, Miramar Beach" become one;
+  // "Unit 104" and "Unit 119" never do. Everything linked (visits, photos, job plans, materials)
+  // moves to the kept worksite before the duplicates are deleted.
   if (action === 'merge-duplicates') {
-    const { data: sites, error: listErr } = await supabase
-      .from('worksites').select('*').order('created_at', { ascending: true })
+    const { data: sites, error: listErr } = await supabase.from('worksites').select('*').order('created_at', { ascending: true })
     if (listErr) return NextResponse.json({ error: listErr.message }, { status: 500 })
-
-    // Group by normalized key (street + unit number, no city/state)
-    const groups: Record<string, any[]> = {}
-    for (const s of sites || []) {
-      const key = normalizeAddressForMatch(s.address)
-      if (!key) continue
-      if (!groups[key]) groups[key] = []
-      groups[key].push(s)
-    }
-
+    const groups = duplicateGroups(sites || [])
     let merged = 0
-    let groupsFound = 0
     const mergedGroups: any[] = []
     const failures: Array<{ key: string; addresses: string[]; reason: string }> = []
-
-    for (const [key, group] of Object.entries(groups)) {
-      if (group.length < 2) continue
-      groupsFound++
-      // Survivor: prefer one with city, then longest address, then oldest
-      const survivor = group.slice().sort((a, b) => {
-        const aHasCity = a.city && a.city.trim() ? 1 : 0
-        const bHasCity = b.city && b.city.trim() ? 1 : 0
-        if (aHasCity !== bHasCity) return bHasCity - aHasCity
-        if ((b.address || '').length !== (a.address || '').length) return (b.address || '').length - (a.address || '').length
-        return new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-      })[0]
-      const duplicates = group.filter(s => s.id !== survivor.id)
-      const duplicateIds = duplicates.map(s => s.id)
-      if (duplicateIds.length === 0) continue
-
-      // 1. Re-point known child tables to survivor
-      const visitsUp = await supabase.from('worksite_visits').update({ worksite_id: survivor.id }).in('worksite_id', duplicateIds)
-      if (visitsUp.error) {
-        failures.push({ key, addresses: duplicates.map(d => d.address), reason: `Re-point visits failed: ${visitsUp.error.message}` })
-        continue
-      }
-      const photosUp = await supabase.from('worksite_photos').update({ worksite_id: survivor.id }).in('worksite_id', duplicateIds)
-      if (photosUp.error) {
-        failures.push({ key, addresses: duplicates.map(d => d.address), reason: `Re-point photos failed: ${photosUp.error.message}` })
-        continue
-      }
-
-      // 2. Backfill survivor with any missing fields from duplicates
-      const updates: Record<string, any> = {}
-      if (!survivor.city) {
-        const withCity = group.find(s => s.city && s.city.trim())
-        if (withCity) updates.city = withCity.city
-      }
-      if (!survivor.financial_account_id) {
-        const withAcct = group.find(s => s.financial_account_id)
-        if (withAcct) updates.financial_account_id = withAcct.financial_account_id
-      }
-      // Prefer canonical address (without trailing ", Miramar Beach") if survivor's
-      // address contains a comma but a duplicate's doesn't
-      const survivorHasComma = (survivor.address || '').includes(',')
-      const cleanerSibling = group.find(s => s.id !== survivor.id && !(s.address || '').includes(','))
-      if (survivorHasComma && cleanerSibling) {
-        updates.address = cleanerSibling.address
-      }
-      if (Object.keys(updates).length) {
-        const upd = await supabase.from('worksites').update(updates).eq('id', survivor.id)
-        if (upd.error) {
-          failures.push({ key, addresses: duplicates.map(d => d.address), reason: `Backfill survivor failed: ${upd.error.message}` })
-          continue
-        }
-      }
-
-      // 3. Delete duplicates — return=representation surfaces RLS / FK issues
-      const { data: deleted, error: delErr } = await supabase
-        .from('worksites').delete().in('id', duplicateIds).select('id')
-
-      if (delErr) {
-        failures.push({ key, addresses: duplicates.map(d => d.address), reason: `Delete failed: ${delErr.message}` })
-        continue
-      }
-      const deletedCount = (deleted || []).length
-      if (deletedCount === 0) {
-        // RLS silently blocked the delete — surface this
-        failures.push({
-          key,
-          addresses: duplicates.map(d => d.address),
-          reason: 'Delete returned 0 rows — likely blocked by RLS policy on worksites. Run the merge from SQL or grant service-role bypass.',
-        })
-        continue
-      }
-
-      merged += deletedCount
-      mergedGroups.push({
-        key,
-        kept: { id: survivor.id, address: updates.address || survivor.address, city: updates.city || survivor.city },
-        merged_count: deletedCount,
-        merged_addresses: duplicates.map(s => s.address),
-      })
+    for (const { key, sites: group } of groups) {
+      const survivor = pickSurvivor(group)
+      try {
+        const r = await mergeWorksites(supabase, survivor.id, group.filter(s => s.id !== survivor.id).map(s => s.id))
+        merged += r.merged
+        mergedGroups.push({ key, kept: r.kept, merged_count: r.merged, merged_addresses: r.mergedAddresses })
+      } catch (e: any) { failures.push({ key, addresses: group.map(s => s.address), reason: e.message }) }
     }
-
-    return NextResponse.json({ success: true, groupsFound, merged, mergedGroups, failures })
+    return NextResponse.json({ success: true, groupsFound: groups.length, merged, mergedGroups, failures })
   }
 
   // ── Manual merge: caller specifies exactly which to keep and which to remove ──
   if (action === 'manual-merge') {
-    const body = await req.json()
     const { keep_id, merge_ids } = body as { keep_id: string; merge_ids: string[] }
     if (!keep_id || !Array.isArray(merge_ids) || merge_ids.length === 0) {
       return NextResponse.json({ error: 'keep_id and merge_ids required' }, { status: 400 })
     }
-    const failures: string[] = []
-    const visitsUp = await supabase.from('worksite_visits').update({ worksite_id: keep_id }).in('worksite_id', merge_ids)
-    if (visitsUp.error) failures.push(`visits: ${visitsUp.error.message}`)
-    const photosUp = await supabase.from('worksite_photos').update({ worksite_id: keep_id }).in('worksite_id', merge_ids)
-    if (photosUp.error) failures.push(`photos: ${photosUp.error.message}`)
-    if (failures.length) return NextResponse.json({ error: failures.join('; ') }, { status: 500 })
-    const { data: deleted, error: delErr } = await supabase.from('worksites').delete().in('id', merge_ids).select('id')
-    if (delErr) return NextResponse.json({ error: `Delete failed: ${delErr.message}` }, { status: 500 })
-    const deletedCount = (deleted || []).length
-    return NextResponse.json({ success: true, merged: deletedCount, groupsFound: 1, mergedGroups: [{ kept: { id: keep_id }, merged_count: deletedCount }], failures: [] })
+    try {
+      const r = await mergeWorksites(supabase, keep_id, merge_ids)
+      return NextResponse.json({ success: true, merged: r.merged, groupsFound: 1, mergedGroups: [{ kept: r.kept, merged_count: r.merged, merged_addresses: r.mergedAddresses }], failures: [] })
+    } catch (e: any) { return NextResponse.json({ error: e.message }, { status: 500 }) }
   }
 
   return NextResponse.json({ error: 'Unknown action' }, { status: 400 })
-}
-
-// Normalize an address for fuzzy matching: strip city/state suffixes, punctuation,
-// case, common abbreviations. Keeps street + unit identifier so we can detect
-// "171 S Driftwood Bay Unit 104" == "171 S Driftwood Bay Unit 104, Miramar Beach"
-function normalizeAddressForMatch(addr: string | null | undefined): string {
-  if (!addr) return ''
-  let s = addr.toLowerCase().trim()
-  // Drop everything after a comma (city/state usually)
-  const comma = s.indexOf(',')
-  if (comma > -1) s = s.slice(0, comma)
-  s = s
-    .replace(/\bapt\b\.?|\bapartment\b/g, 'unit')
-    .replace(/\bste\b\.?|\bsuite\b/g, 'unit')
-    .replace(/\b#\s*/g, 'unit ')
-    .replace(/\bstreet\b/g, 'st').replace(/\bavenue\b/g, 'ave').replace(/\bboulevard\b/g, 'blvd')
-    .replace(/\broad\b/g, 'rd').replace(/\bdrive\b/g, 'dr').replace(/\blane\b/g, 'ln')
-    .replace(/\bnorth\b/g, 'n').replace(/\bsouth\b/g, 's').replace(/\beast\b/g, 'e').replace(/\bwest\b/g, 'w')
-    .replace(/[^a-z0-9 ]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-  return s
 }
 
 // ── PATCH /api/worksites
