@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { ErrorNote, PageHeader, PrimaryButton, inp, lbl } from '@/components/admin/ui'
+import SignatureEditor from '@/components/admin/SignatureEditor'
 
 // Business settings used by the texting, job-cost and mileage features. Admin only.
 export default function BusinessSettingsPage() {
@@ -22,6 +23,11 @@ export default function BusinessSettingsPage() {
     <div className="p-4 md:p-8 pt-16 md:pt-8 max-w-2xl">
       <PageHeader title="Business Settings" subtitle="Numbers and links the new features use. Changes apply immediately." />
       <div className="space-y-5">
+        <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-3">
+          <h2 className="font-bold text-gray-900">Email signature</h2>
+          <p className="text-xs text-gray-500">Added to the bottom of emails you write in the app: new messages and replies on the Email page, and Send for estimate. It has its own Save button.</p>
+          <SignatureEditor />
+        </section>
         <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-3">
           <h2 className="font-bold text-gray-900">Reviews</h2>
           <div><label className={lbl}>Google review link</label><input className={inp} placeholder="https://g.page/r/…/review" value={s.review_url || ''} onChange={e => set('review_url', e.target.value)} />

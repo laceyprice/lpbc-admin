@@ -1,6 +1,8 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import { Inbox, Send, FileText, Search, Mail, MailOpen, Paperclip, X, Loader2, Plus, Reply, Archive, Bold, Italic, Underline, Link as LinkIcon, Image as ImageIcon, Trash2, Settings, ExternalLink, RefreshCw, Save } from 'lucide-react'
+import SignatureEditor from '@/components/admin/SignatureEditor'
+import { signatureBlock } from '@/lib/email-signature'
 
 interface ListMsg {
   id: string; threadId: string; from: string; to: string; subject: string;
@@ -49,10 +51,14 @@ export function EmailInbox({ embedded = false }: { embedded?: boolean } = {}) {
   const fileRef = useRef<HTMLInputElement>(null)
   const [replyContext, setReplyContext] = useState<{ inReplyTo: string; threadId: string } | null>(null)
 
-  // Load signature from localStorage
+  // Signature: saved on the server (Business Settings → Email signature). Until one is saved there,
+  // fall back to an older signature kept in this browser, then the built-in default.
   useEffect(() => {
     if (typeof window === 'undefined') return
-    setSignature(localStorage.getItem(SIG_KEY) || localStorage.getItem(LEGACY_SIG_KEY) || DEFAULT_SIGNATURE)
+    fetch('/api/email-signature', { cache: 'no-store' }).then(r => r.json()).then(d => {
+      const local = localStorage.getItem(SIG_KEY) || localStorage.getItem(LEGACY_SIG_KEY)
+      setSignature(d?.html?.trim() ? signatureBlock(d.html) : (local || signatureBlock('')))
+    }).catch(() => setSignature(localStorage.getItem(SIG_KEY) || DEFAULT_SIGNATURE))
   }, [])
 
   useEffect(() => { loadList() }, [folder])
@@ -252,12 +258,6 @@ export function EmailInbox({ embedded = false }: { embedded?: boolean } = {}) {
     setSending(false)
   }
 
-  function saveSignature() {
-    const html = sigRef.current?.innerHTML || ''
-    localStorage.setItem(SIG_KEY, html)
-    setSignature(html)
-    setShowSettings(false)
-  }
 
   // Rich text helpers — uses execCommand (legacy but works)
   function exec(cmd: string, val?: string) {
@@ -542,34 +542,8 @@ export function EmailInbox({ embedded = false }: { embedded?: boolean } = {}) {
               <button onClick={() => setShowSettings(false)} className="p-1 hover:bg-gray-100 rounded"><X size={18} /></button>
             </div>
             <div className="px-5 py-4 overflow-y-auto">
-              <p className="text-xs text-gray-500 mb-3">This signature is appended to every new email and reply. Supports formatting and images.</p>
-              <div className="border border-gray-200 rounded-xl">
-                <div className="flex gap-1 px-3 py-2 border-b border-gray-100 bg-gray-50 rounded-t-xl">
-                  <button onClick={() => { sigRef.current?.focus(); document.execCommand('bold') }} className="p-1.5 rounded hover:bg-gray-200"><Bold size={13} /></button>
-                  <button onClick={() => { sigRef.current?.focus(); document.execCommand('italic') }} className="p-1.5 rounded hover:bg-gray-200"><Italic size={13} /></button>
-                  <button onClick={() => {
-                    const url = prompt('Link URL:'); if (url) { sigRef.current?.focus(); document.execCommand('createLink', false, url) }
-                  }} className="p-1.5 rounded hover:bg-gray-200"><LinkIcon size={13} /></button>
-                  <button onClick={() => {
-                    const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/*'
-                    input.onchange = () => {
-                      const f = input.files?.[0]; if (!f) return
-                      const r = new FileReader()
-                      r.onload = () => { sigRef.current?.focus(); document.execCommand('insertHTML', false, `<img src="${r.result}" style="max-width:200px;height:auto" />`) }
-                      r.readAsDataURL(f)
-                    }; input.click()
-                  }} className="p-1.5 rounded hover:bg-gray-200"><ImageIcon size={13} /></button>
-                </div>
-                <div ref={sigRef} contentEditable suppressContentEditableWarning
-                  className="px-4 py-3 text-sm focus:outline-none min-h-[180px]"
-                  style={{ lineHeight: '1.6' }}
-                  dangerouslySetInnerHTML={{ __html: signature }} />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 px-5 py-3 border-t border-gray-100">
-              <button onClick={() => { localStorage.removeItem(SIG_KEY); setSignature(DEFAULT_SIGNATURE); if (sigRef.current) sigRef.current.innerHTML = DEFAULT_SIGNATURE }}
-                className="px-3 py-2 rounded-xl text-sm font-semibold text-gray-600 hover:bg-gray-100">Reset to default</button>
-              <button onClick={saveSignature} className="px-5 py-2 rounded-xl text-white text-sm font-bold" style={{ background: '#b8895a' }}>Save</button>
+              <p className="text-xs text-gray-500 mb-3">Added to every new email and reply, and to Send for estimate. The same signature is in Business Settings.</p>
+              <SignatureEditor onSaved={h => { setSignature(signatureBlock(h)); setShowSettings(false) }} />
             </div>
           </div>
         </div>

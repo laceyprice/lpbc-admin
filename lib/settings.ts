@@ -2,7 +2,7 @@ import { createServerClient } from '@/lib/supabase'
 
 // Small admin-editable settings, stored in the existing app_secrets table under "setting:<key>"
 // (so changing them never needs a redeploy / Flux spec update). Server-side only.
-export const SETTING_KEYS = ['review_url', 'default_hourly_rate', 'mileage_rate', 'missed_call_enabled', 'missed_call_text', 'forward_number'] as const
+export const SETTING_KEYS = ['review_url', 'default_hourly_rate', 'mileage_rate', 'missed_call_enabled', 'missed_call_text', 'forward_number', 'email_signature', 'email_signature_link', 'email_from'] as const
 export type SettingKey = typeof SETTING_KEYS[number]
 
 export const SETTING_DEFAULTS: Record<SettingKey, string> = {
@@ -12,6 +12,9 @@ export const SETTING_DEFAULTS: Record<SettingKey, string> = {
   missed_call_enabled: 'false',
   missed_call_text: '',            // blank = built-in message
   forward_number: '',              // your cell: calls to the business number ring here first
+  email_signature: '',             // HTML; blank = DEFAULT_SIGNATURE (lib/email-signature.ts)
+  email_signature_link: '',        // website the signature picture opens when clicked
+  email_from: '',                  // Gmail "send mail as" address for app emails; blank = RESEND_FROM_EMAIL
 }
 
 export async function getSettings(): Promise<Record<SettingKey, string>> {

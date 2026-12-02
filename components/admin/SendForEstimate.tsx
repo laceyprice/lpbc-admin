@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { X, Loader2, Send, Mail, ChevronDown, ChevronRight, UserCheck, UserPlus, ArrowLeft, ExternalLink, Paperclip, Link2 } from 'lucide-react'
 import { BUSINESS } from '@/lib/business'
+import { loadSignature, signatureBlock } from '@/lib/email-signature'
 import { planSheetSvg, type PlanDoc } from './FloorPlanner'
 import type { DesignData } from './DesignStudio'
 
@@ -112,6 +113,7 @@ export default function SendForEstimate({ open, onClose, jobTitle, address, city
   const [dueBy, setDueBy] = useState('')
   const [step, setStep] = useState<'form' | 'draft'>('form')
   const [draft, setDraft] = useState({ to: '', subject: '', body: '' })
+  const [signature, setSignature] = useState('')
   const [busy, setBusy] = useState<'' | 'prep' | 'draft' | 'send'>('')
   const [error, setError] = useState('')
   const [done, setDone] = useState<'' | 'draft' | 'sent'>('')
@@ -154,6 +156,7 @@ export default function SendForEstimate({ open, onClose, jobTitle, address, city
     if (presetSection) { setMode('trades'); pickSections([presetSection]) }
     else { setMode('trades'); setPicked(new Set()) }
     fetch('/api/subcontractors').then(r => r.json()).then(d => setSubs(Array.isArray(d?.subs) ? d.subs : [])).catch(() => {})
+    loadSignature().then(setSignature)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, presetSection])
 
@@ -224,7 +227,7 @@ export default function SendForEstimate({ open, onClose, jobTitle, address, city
     if (drive.length) { out.push('', 'More project files:'); for (const u of drive) out.push(`  • ${u.label}: ${u.url}`) }
     const anything = plan.attach.length || plan.link.length || plan.urls.length
     out.push('', `Please include a breakdown of labor and materials, your earliest start date and how long the work will take.${anything ? ' If you need anything else, just reply to this email.' : ' Plans and photos are available — just reply to this email and I\'ll send them over.'}`)
-    out.push('', 'Thank you,', BUSINESS.owner, BUSINESS.name, BUSINESS.phone)
+    out.push('', 'Thank you,')   // your saved email signature is added below this when it's sent
     const subj = `Quote request: ${jobTitle || 'new project'}${mode === 'trades' && chosenSections.length ? ' — ' + chosenSections.join(', ') : ''}`
     return { to: who.email.trim(), subject: subj, body: out.join('\n') }
   }
@@ -278,6 +281,7 @@ export default function SendForEstimate({ open, onClose, jobTitle, address, city
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           to: draft.to.trim(), subject: draft.subject.trim(), html,
+          signatureHtml: signatureBlock(signature),
           attachments: planPngs,
           storageFiles: plan.attach.filter(i => i.kind === 'file').map(i => ({ path: i.path, name: i.label, type: i.type || undefined })),
           storageLinks: plan.link.map(i => ({ path: i.path, name: i.label })),
@@ -474,6 +478,12 @@ export default function SendForEstimate({ open, onClose, jobTitle, address, city
                 <div><label className={lbl}>Subject</label><input className={inp} value={draft.subject} onChange={e => setDraft(d => ({ ...d, subject: e.target.value }))} /></div>
                 <div><label className={lbl}>Message</label>
                   <textarea className={inp + ' font-mono text-[13px] leading-relaxed'} rows={18} value={draft.body} onChange={e => setDraft(d => ({ ...d, body: e.target.value }))} />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between"><label className={lbl}>Signature</label>
+                    <a href="/admin/business-settings" target="_blank" rel="noopener noreferrer" className="text-[11px] font-semibold text-blue-600 hover:underline">Edit in Business Settings</a></div>
+                  <div className="border border-gray-100 rounded-lg px-3 py-2 bg-gray-50 max-h-56 overflow-auto [&_img]:max-w-full [&_img]:h-auto"
+                    dangerouslySetInnerHTML={{ __html: signatureBlock(signature) }} />
                 </div>
                 {(plan.attach.length > 0 || plan.link.length > 0) && (
                   <div className="text-xs text-gray-600 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2 space-y-1">

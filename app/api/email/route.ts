@@ -3,6 +3,7 @@ import { getGoogleRefreshToken } from '@/lib/google-token'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 import { createServerClient } from '@/lib/supabase'
+import { getSettings } from '@/lib/settings'
 
 // Mail servers commonly refuse messages over ~25 MB, and attachments grow by a third when
 // encoded, so keep the files themselves to 18 MB. Bigger things go as download links.
@@ -302,8 +303,13 @@ export async function POST(req: NextRequest) {
       if (rows.length) fullHtml += `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#111;margin-top:16px"><strong>Files to download</strong> (links work for 30 days):<ul>${rows.join('')}</ul></div>`
     }
 
+    // signature goes last, below any "Files to download" links
+    if (typeof body.signatureHtml === 'string' && body.signatureHtml.length < 250_000) fullHtml += body.signatureHtml
+
     const gmail = await getGmail()
-    const fromEmail = process.env.RESEND_FROM_EMAIL || 'Lacey@LaceyNPrice.com'
+    // "Send from" in Business Settings (must be one of Gmail's "send mail as" addresses)
+    const chosenFrom = (await getSettings().catch(() => null))?.email_from || ''
+    const fromEmail = chosenFrom || process.env.RESEND_FROM_EMAIL || 'Lacey@LaceyNPrice.com'
     const from = `L. Price Building Company <${fromEmail}>`
 
     const mime = buildMime({
