@@ -247,7 +247,7 @@ function PermitModal({
             </div>
             <div>
               <label className={lbl}>Inspector Phone</label>
-              <input className={inp} value={form.inspector_phone || ''} onChange={e => set('inspector_phone', e.target.value)} />
+              <input type="tel" className={inp} value={form.inspector_phone || ''} onChange={e => set('inspector_phone', e.target.value)} />
             </div>
           </div>
 
@@ -398,7 +398,7 @@ function JurisdictionModal({
             </div>
             <div>
               <label className={lbl}>Permit Office Phone</label>
-              <input className={inp} value={form.permit_office_phone || ''} onChange={e => set('permit_office_phone', e.target.value)} />
+              <input type="tel" className={inp} value={form.permit_office_phone || ''} onChange={e => set('permit_office_phone', e.target.value)} />
             </div>
             <div>
               <label className={lbl}>Permit Office Email</label>

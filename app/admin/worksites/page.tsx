@@ -1121,7 +1121,7 @@ export default function WorksitesPage() {
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-gray-700 mb-1">Customer Phone</label>
-                    <input value={visitForm.customer_phone} onChange={e => setVisitForm(f => ({ ...f, customer_phone: e.target.value }))} placeholder="555-000-0000" className={inputCls} />
+                    <input type="tel" value={visitForm.customer_phone} onChange={e => setVisitForm(f => ({ ...f, customer_phone: e.target.value }))} placeholder="555-000-0000" className={inputCls} />
                   </div>
                 </div>
                 <div>

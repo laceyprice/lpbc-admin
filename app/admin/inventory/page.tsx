@@ -1001,7 +1001,7 @@ export default function InventoryPage() {
               </div>
               <div>
                 <label className="text-xs font-semibold text-gray-600 mb-1 block">Phone</label>
-                <input value={supplierForm.contact_phone || ''} onChange={e => setSupplierForm(p => ({ ...p, contact_phone: e.target.value }))}
+                <input type="tel" value={supplierForm.contact_phone || ''} onChange={e => setSupplierForm(p => ({ ...p, contact_phone: e.target.value }))}
                   className="w-full px-3 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-blue-400" />
               </div>
               <div>
