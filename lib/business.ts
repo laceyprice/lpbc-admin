@@ -11,4 +11,6 @@ export const BUSINESS = {
   logo: '/logo.png',
   planStudio: true,                      // LPBC only: Plan & Design Studio in the menu
   leadsGenerator: true,                  // LPBC only: cabinet-sales Leads Generator (menu + daily permit job)
+  // Public /docs page (W-9, insurance) and the "Request a COI" email
+  docs: { prefix: 'LPBC', signer: 'Lacey Price', publicUrl: 'https://www.laceynprice.com/docs' },
 }

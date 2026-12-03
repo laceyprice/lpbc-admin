@@ -33,6 +33,7 @@ export function decide(i: GateInput): GateResult {
   if (path === '/api/invoice-pdf' && m === 'GET') return { level: 'public' }         // link in the invoice email
   if (path === '/api/stripe' && m === 'POST' && i.hasStripeSignature) return { level: 'public' }    // Stripe webhook (route verifies the signature)
   if (path === '/api/version' && m === 'GET') return { level: 'public' }
+  if (path === '/api/public-docs' && (m === 'GET' || (m === 'POST' && ['coi', 'find', 'email'].includes(query.action)))) return { level: 'public' }   // public /docs page: approved company docs + COI request form
   if ((path === '/api/daily-cron' || path === '/api/reminder-cron') && m === 'GET') return { level: 'public' }  // route requires CRON_SECRET
   if (path === '/api/google-callback' && m === 'GET') return { level: 'public' }     // Google OAuth redirect
   if (path === '/api/leads-unsubscribe' && (m === 'GET' || m === 'POST')) return { level: 'public' }   // unsubscribe link in Leads Generator emails (secret token)

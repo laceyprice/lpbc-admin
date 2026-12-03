@@ -1,4 +1,4 @@
-import { LayoutDashboard, Users, FileText, BookOpen, Calendar, CalendarDays, ClipboardList, Receipt, BarChart3, UserCog, Sparkles, MapPin, ShieldCheck, Package, FileCheck, Wallet, PenLine, KeyRound, Settings, Link2, Repeat, Car, ClipboardCheck, Hammer, Banknote, TrendingUp, SlidersHorizontal, HardHat, Landmark, FolderLock, Target } from 'lucide-react'
+import { LayoutDashboard, Globe, Users, FileText, BookOpen, Calendar, CalendarDays, ClipboardList, Receipt, BarChart3, UserCog, Sparkles, MapPin, ShieldCheck, Package, FileCheck, Wallet, PenLine, KeyRound, Settings, Link2, Repeat, Car, ClipboardCheck, Hammer, Banknote, TrendingUp, SlidersHorizontal, HardHat, Landmark, FolderLock, Target } from 'lucide-react'
 import { BUSINESS } from '@/lib/business'
 
 // The admin menu, defined once. Both apps share this file; the only per-business switch is
@@ -52,6 +52,7 @@ export const GROUPS: NavGroup[] = [
     id: 'compliance', label: 'Licenses & Docs', icon: ShieldCheck, items: [
       { href: '/admin/permits', label: 'Permits & Licensing', icon: FileCheck, roles: STAFF, matches: ['/admin/permits', '/admin/licensing'] },
       { href: '/admin/documents', label: 'Insurance & Other Docs', icon: FolderLock, roles: STAFF },
+      { href: '/admin/public-docs', label: 'Public Docs Page (W-9, COI)', icon: Globe, roles: ['admin'] },
     ],
   },
 ]
