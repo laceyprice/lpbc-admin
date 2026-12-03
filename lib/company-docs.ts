@@ -13,7 +13,8 @@ export const DOCS_BUCKET = 'vendor-documents'
 export const DOC_KINDS = [
   { value: 'w9', label: 'W-9' },
   { value: 'coi', label: 'Certificate of Insurance' },
-  { value: 'business_insurance', label: 'Insurance' },
+  { value: 'business_insurance', label: 'Liability Insurance' },
+  { value: 'workers_comp', label: "Workers' Comp" },
   { value: 'license', label: 'License' },
   { value: 'contract', label: 'Contract' },
   { value: 'other', label: 'Document' },

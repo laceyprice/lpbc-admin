@@ -90,7 +90,8 @@ async function downloadSignedPdf(req: any) {
 const DOC_TYPES = [
   { value: 'all', label: 'All Documents' },
   { value: 'coi', label: 'Certificates of Insurance' },
-  { value: 'business_insurance', label: 'Business Insurance' },
+  { value: 'business_insurance', label: 'Liability Insurance' },
+  { value: 'workers_comp', label: "Workers' Comp" },
   { value: 'w9', label: 'W-9 Forms' },
   { value: 'contract', label: 'Contracts' },
   { value: 'license', label: 'Licenses' },
@@ -99,7 +100,8 @@ const DOC_TYPES = [
 
 const TYPE_STYLES: Record<string, { bg: string; text: string; label: string }> = {
   coi:      { bg: 'bg-blue-100',   text: 'text-blue-700',   label: 'COI' },
-  business_insurance: { bg: 'bg-indigo-100', text: 'text-indigo-700', label: 'Business Insurance' },
+  business_insurance: { bg: 'bg-indigo-100', text: 'text-indigo-700', label: 'Liability Insurance' },
+  workers_comp: { bg: 'bg-emerald-100', text: 'text-emerald-700', label: "Workers' Comp" },
   w9:       { bg: 'bg-purple-100', text: 'text-purple-700', label: 'W-9' },
   contract: { bg: 'bg-amber-100',  text: 'text-amber-700',  label: 'Contract' },
   license:  { bg: 'bg-teal-100',   text: 'text-teal-700',   label: 'License' },
@@ -600,6 +602,9 @@ export default function DocumentsPage() {
       {dp.data && typeFilter === 'coi' && (
         <p className="text-xs text-gray-500 mb-3">Every unexpired certificate here marked <b>Findable by name</b> can be downloaded from the docs page by anyone who types the matching company name (the certificate holder, title or file name). Tick <b>Public</b> to list one for everyone, such as your general certificate.</p>
       )}
+      {dp.data && typeFilter === 'workers_comp' && (
+        <p className="text-xs text-gray-500 mb-3">Your workers' comp policy or exemption certificate. Tick <b>Public</b> to put it on the docs page; it drops off automatically after its expiry date.</p>
+      )}
       {dp.data && typeFilter === 'w9' && (
         <p className="text-xs text-gray-500 mb-3">Tick <b>Public</b> on your own W-9 to put it on the docs page. W-9s you collect from vendors and subcontractors stay private.</p>
       )}
@@ -644,7 +649,8 @@ export default function DocumentsPage() {
                         <select value={editForm.doc_type || doc.doc_type} onChange={e => setEditForm((f: any) => ({ ...f, doc_type: e.target.value }))}
                           className="px-2 py-1 rounded-lg border border-gray-200 text-xs focus:outline-none focus:ring-2 focus:border-blue-400">
                           <option value="coi">COI</option>
-                          <option value="business_insurance">Business Insurance</option>
+                          <option value="business_insurance">Liability Insurance</option>
+                          <option value="workers_comp">Workers' Comp</option>
                           <option value="w9">W-9</option>
                           <option value="contract">Contract</option>
                           <option value="license">License</option>
@@ -749,7 +755,8 @@ export default function DocumentsPage() {
                 <label className="block text-xs font-semibold text-gray-700 mb-1">Document Type</label>
                 <select value={form.doc_type} onChange={e => setForm(f => ({ ...f, doc_type: e.target.value }))} className={inputCls}>
                   <option value="coi">Certificate of Insurance (COI)</option>
-                  <option value="business_insurance">Business Insurance (General Liability, etc.)</option>
+                  <option value="business_insurance">Liability Insurance (General Liability, etc.)</option>
+                  <option value="workers_comp">Workers' Comp (policy or exemption certificate)</option>
                   <option value="w9">W-9 Form</option>
                   <option value="contract">Contract</option>
                   <option value="license">License</option>
@@ -761,10 +768,10 @@ export default function DocumentsPage() {
                 <input value={form.vendor_name} onChange={e => setForm(f => ({ ...f, vendor_name: e.target.value }))}
                   placeholder="ACME Plumbing LLC" className={inputCls} />
               </div>
-              {(form.doc_type === 'coi' || form.doc_type === 'business_insurance' || form.doc_type === 'contract' || form.doc_type === 'license') && (
+              {(form.doc_type === 'coi' || form.doc_type === 'business_insurance' || form.doc_type === 'workers_comp' || form.doc_type === 'contract' || form.doc_type === 'license') && (
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-1">
-                    Expiry Date {(form.doc_type === 'coi' || form.doc_type === 'business_insurance') ? '(important for insurance tracking)' : ''}
+                    Expiry Date {(form.doc_type === 'coi' || form.doc_type === 'business_insurance' || form.doc_type === 'workers_comp') ? '(important for insurance tracking)' : ''}
                   </label>
                   <input type="date" value={form.expiry_date} onChange={e => setForm(f => ({ ...f, expiry_date: e.target.value }))} className={inputCls} />
                 </div>
