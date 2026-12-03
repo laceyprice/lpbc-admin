@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 export const dynamic = 'force-dynamic'
 import { createServerClient } from '@/lib/supabase'
+import { getMeta, saveMeta } from '@/lib/company-docs'
 import { attachSignedUrl, attachSignedUrls, signedUrlFor } from '@/lib/signed-url'
 
 const BUCKET = 'vendor-documents'
@@ -122,5 +123,7 @@ export async function DELETE(req: NextRequest) {
     await supabase.storage.from(BUCKET).remove([doc.file_path])
   }
   await supabase.from('vendor_documents').delete().eq('id', id)
+  // forget its docs-page sharing settings too
+  await getMeta().then(m => { if (m[id]) { delete m[id]; return saveMeta(m) } }).catch(() => {})
   return NextResponse.json({ success: true })
 }

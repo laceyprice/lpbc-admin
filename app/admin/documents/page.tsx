@@ -3,6 +3,8 @@ import { useEffect, useState, useRef } from 'react'
 import { FileText, Upload, Trash2, ExternalLink, Plus, Loader2, X, AlertCircle, CheckCircle2, Clock, ShieldCheck, File, Mail, ScanLine, FolderOpen, PenLine, Send, RefreshCw, Ban, Copy, CheckCheck, UserPlus, Download } from 'lucide-react'
 import { formatDateShort } from '@/lib/utils'
 import DrivePicker from '@/components/admin/DrivePicker'
+import { useDocsPage, DocsPageLinkBar, InsuranceAgentCard, DocsPageCell } from '@/components/admin/DocsPagePanel'
+import { Fragment } from 'react'
 import SignatureFieldPlacer from '@/components/admin/SignatureFieldPlacer'
 import DocPages, { PageBox } from '@/components/admin/DocPages'
 import { PlacedField, signerColor } from '@/components/admin/signatureTypes'
@@ -130,7 +132,9 @@ export default function DocumentsPage() {
   const [showUpload, setShowUpload] = useState(false)
   const [showDrivePicker, setShowDrivePicker] = useState(false)
   const [uploading, setUploading] = useState(false)
-  const [form, setForm] = useState({ doc_type: 'coi', vendor_name: '', expiry_date: '', notes: '' })
+  const [form, setForm] = useState({ doc_type: 'coi', vendor_name: '', expiry_date: '', notes: '', share: false, title: '' })
+  const dp = useDocsPage()
+  const [allDocs, setAllDocs] = useState<any[]>([])
   const fileRef = useRef<HTMLInputElement>(null)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -177,6 +181,10 @@ export default function DocumentsPage() {
   const [voidingId, setVoidingId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
 
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get('type')
+    if (t && DOC_TYPES.some(x => x.value === t)) setTypeFilter(t)
+  }, [])
   useEffect(() => { load() }, [typeFilter])
   useEffect(() => { if (mainTab === 'signatures') loadSigRequests() }, [mainTab])
 
@@ -333,6 +341,8 @@ export default function DocumentsPage() {
     const res = await fetch(`/api/vendor-documents${q}`)
     const d = await res.json()
     setDocs(Array.isArray(d) ? d : [])
+    if (typeFilter === 'all' && Array.isArray(d)) setAllDocs(d)
+    else fetch('/api/vendor-documents').then(r => r.json()).then(a => Array.isArray(a) && setAllDocs(a)).catch(() => {})
     setLoading(false)
   }
 
@@ -348,9 +358,11 @@ export default function DocumentsPage() {
       if (form.notes) fd.append('notes', form.notes)
       const res = await fetch('/api/vendor-documents?action=upload', { method: 'POST', body: fd })
       if (!res.ok) { const e = await res.json(); alert(e.error || 'Upload failed'); return }
+      const created = await res.json().catch(() => null)
+      if (created?.id && dp.data && (form.share || form.title.trim())) await dp.update(created.id, { public: form.share, ...(form.title.trim() ? { title: form.title.trim() } : {}) })
       setShowUpload(false)
       setSelectedFile(null)
-      setForm({ doc_type: 'coi', vendor_name: '', expiry_date: '', notes: '' })
+      setForm({ doc_type: typeFilter !== 'all' ? typeFilter : 'coi', vendor_name: '', expiry_date: '', notes: '', share: false, title: '' })
       if (fileRef.current) fileRef.current.value = ''
       await load()
     } finally { setUploading(false) }
@@ -402,7 +414,7 @@ export default function DocumentsPage() {
                 style={{ background: 'white', color: '#2f5a5e', borderColor: '#2f5a5e' }}>
                 <FolderOpen size={14} /> Import from Drive
               </button>
-              <button onClick={() => setShowUpload(true)}
+              <button onClick={() => { setForm(f => ({ ...f, doc_type: typeFilter !== 'all' ? typeFilter : f.doc_type, share: false, title: '' })); setShowUpload(true) }}
                 className="flex items-center gap-2 text-white font-semibold px-4 py-2.5 rounded-xl shadow-md"
                 style={{ background: '#b8895a' }}>
                 <Plus size={14} /> Upload Document
@@ -444,6 +456,8 @@ export default function DocumentsPage() {
         defaultTarget="document"
         onImported={() => { load() }}
       />
+
+      <DocsPageLinkBar dp={dp} docs={allDocs} accent="#b8895a" />
 
       {/* ── Email Scan Panel ── */}
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 mb-5">
@@ -582,6 +596,13 @@ export default function DocumentsPage() {
         ))}
       </div>
 
+      {typeFilter === 'business_insurance' && <InsuranceAgentCard dp={dp} />}
+      {dp.data && typeFilter === 'coi' && (
+        <p className="text-xs text-gray-500 mb-3">Every unexpired certificate here marked <b>Findable by name</b> can be downloaded from the docs page by anyone who types the matching company name (the certificate holder, title or file name). Tick <b>Public</b> to list one for everyone, such as your general certificate.</p>
+      )}
+      {dp.data && typeFilter === 'w9' && (
+        <p className="text-xs text-gray-500 mb-3">Tick <b>Public</b> on your own W-9 to put it on the docs page. W-9s you collect from vendors and subcontractors stay private.</p>
+      )}
       {/* Document list */}
       {loading ? (
         <div className="flex justify-center py-20"><Loader2 size={22} className="animate-spin" style={{ color: '#b8895a' }} /></div>
@@ -597,21 +618,27 @@ export default function DocumentsPage() {
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-gray-50 border-b border-gray-100">
-                {['Type', 'Vendor / Contractor', 'File', 'Issued', 'Expiry', 'Source', ''].map(h => (
+                {['Type', 'Vendor / Contractor', 'File', 'Issued', 'Expiry', 'Source', ...(dp.data ? ['Docs page'] : []), ''].map(h => (
                   <th key={h} className="text-left px-4 py-3 text-xs font-semibold text-gray-600 uppercase tracking-wider">{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-50">
-              {docs.map(doc => {
+              {(typeFilter === 'w9' && dp.data ? [...docs.filter(d => dp.data!.meta[d.id]?.public), ...docs.filter(d => !dp.data!.meta[d.id]?.public)] : docs).map((doc, i, arr) => {
                 const ts = TYPE_STYLES[doc.doc_type] || TYPE_STYLES.other
                 const days = daysUntilExpiry(doc.expiry_date)
                 const isExpired = days !== null && days < 0
                 const isExpiring = days !== null && days >= 0 && days <= 30
                 const isEditing = editingId === doc.id
 
+                const pub = !!dp.data?.meta[doc.id]?.public
+                const groupStart = typeFilter === 'w9' && dp.data && (i === 0 || !!dp.data.meta[arr[i - 1].id]?.public !== pub)
                 return (
-                  <tr key={doc.id} className="hover:bg-gray-50">
+                  <Fragment key={doc.id}>
+                  {groupStart && (
+                    <tr className="bg-gray-50/70"><td colSpan={8} className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-gray-500">{pub ? 'Our W-9 — on the docs page' : 'W-9s collected from others — private'}</td></tr>
+                  )}
+                  <tr className="hover:bg-gray-50">
                     <td className="px-4 py-3">
                       {isEditing ? (
                         <select value={editForm.doc_type || doc.doc_type} onChange={e => setEditForm((f: any) => ({ ...f, doc_type: e.target.value }))}
@@ -674,6 +701,7 @@ export default function DocumentsPage() {
                         {doc.source === 'email' ? '📧 Email' : '📤 Manual'}
                       </span>
                     </td>
+                    {dp.data && <td className="px-4 py-3 align-top"><DocsPageCell dp={dp} doc={doc} /></td>}
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-1.5">
                         {isEditing ? (
@@ -699,6 +727,7 @@ export default function DocumentsPage() {
                       </div>
                     </td>
                   </tr>
+                  </Fragment>
                 )
               })}
             </tbody>
@@ -752,6 +781,19 @@ export default function DocumentsPage() {
                     onChange={e => setSelectedFile(e.target.files?.[0] || null)} />
                 </label>
               </div>
+              {dp.data && (
+                <div className="bg-gray-50 border border-gray-100 rounded-xl p-3 space-y-2">
+                  <label className="flex items-start gap-2 text-sm cursor-pointer">
+                    <input type="checkbox" className="mt-0.5" checked={form.share} onChange={e => setForm(f => ({ ...f, share: e.target.checked }))} />
+                    <span><b>{form.doc_type === 'w9' ? 'This is our W-9' : 'Show on the public docs page'}</b>
+                      <span className="block text-xs text-gray-500">{form.doc_type === 'w9' ? 'Put it on the docs page. Leave unticked for W-9s you collect from others; those stay private.' : form.doc_type === 'coi' ? 'Lists it for everyone. Certificates can also be found by company name either way.' : 'Anyone with the docs page link can download it.'}</span></span>
+                  </label>
+                  {(form.share || form.doc_type === 'coi') && (
+                    <input value={form.title} onChange={e => setForm(f => ({ ...f, title: e.target.value }))} className={inputCls}
+                      placeholder={form.doc_type === 'w9' ? 'Name on the docs page (default: W-9)' : "Name on the docs page, e.g. Workers' Comp Exemption"} />
+                  )}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">Notes (optional)</label>
                 <textarea value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} rows={2} className={inputCls} />

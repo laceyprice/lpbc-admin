@@ -101,10 +101,10 @@ input:focus{outline:2px solid color-mix(in srgb,var(--brand) 40%,#fff);border-co
   function date(d){try{return new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})}catch(e){return d}}
   function note(el,ok,text){$(el).innerHTML='<div class="msg '+(ok?'ok':'err')+'">'+text+'</div>'}
   function post(action,body){return fetch('/api/public-docs?action='+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.error||'Something went wrong');return d})})}
-  var short={w9:'W-9',coi:'COI',workers_comp:'WC',wc_exemption:'WC',license:'LIC',other:'DOC'};
+  var short={w9:'W-9',coi:'COI',business_insurance:'INS',workers_comp:'WC',wc_exemption:'WC',license:'LIC',contract:'DOC',other:'DOC'};
   function row(x,withBox){
     return '<div class="doc">'+(withBox?'<input type="checkbox" class="pick" value="'+esc(x.id)+'" checked aria-label="Select '+esc(x.title)+'">':'')+
-      '<div class="ico">'+esc(short[x.kind]||'COI')+'</div><div class="meta"><div class="t">'+esc(x.title)+'</div><div class="m">'+esc(x.kind_label||('Issued to '+(x.holder||'')))+(x.expires_on?' · valid through '+esc(date(x.expires_on)):'')+(x.note?' · '+esc(x.note):'')+'</div></div>'+
+      '<div class="ico">'+esc(short[x.kind]||'COI')+'</div><div class="meta"><div class="t">'+esc(x.title)+'</div><div class="m">'+esc(x.kind_label||(x.holder?'Issued to '+x.holder:'Certificate of insurance'))+(x.expires_on?' · valid through '+esc(date(x.expires_on)):'')+(x.note?' · '+esc(x.note):'')+'</div></div>'+
       '<div class="acts"><a class="btn btn-o" href="/api/public-docs?id='+encodeURIComponent(x.id)+'" rel="nofollow">Download</a><button class="btn btn-o em" type="button" data-id="'+esc(x.id)+'" data-title="'+esc(x.title)+'">Email</button></div></div>';
   }
   function picked(){return Array.prototype.map.call(document.querySelectorAll('.pick:checked'),function(c){return c.value})}
@@ -149,7 +149,7 @@ input:focus{outline:2px solid color-mix(in srgb,var(--brand) 40%,#fff);border-co
     post('find',{company:company}).then(function(d){
       var c=d.certificates||[];
       if(c.length){
-        $('found').hidden=false;$('found').innerHTML='<div class="t" style="margin-bottom:6px">We already have a certificate for '+esc(company)+'</div><div>'+c.map(function(x){return row(x,false)}).join('')+'</div>'+
+        $('found').hidden=false;$('found').innerHTML='<div class="t" style="margin-bottom:6px">Certificates we have on file matching '+esc(company)+'</div><div>'+c.map(function(x){return row(x,false)}).join('')+'</div>'+
           '<div style="margin-top:10px"><button class="btn btn-o" id="needNew" type="button">I need a new certificate</button></div>';
         $('check').hidden=true;
         $('needNew').onclick=function(){this.hidden=true;showForm('Fill in the rest and we’ll ask our insurance agent for a new certificate.')};

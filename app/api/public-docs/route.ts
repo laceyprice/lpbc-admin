@@ -4,25 +4,24 @@ export const maxDuration = 60
 import crypto from 'crypto'
 import { createServerClient } from '@/lib/supabase'
 import { BUSINESS } from '@/lib/business'
-import { DOCS_BUCKET, getDocs, publicDocs, holderCertificates, getConfig, getRequests, logRequest, isEmail, coiEmail, kindLabel, type CompanyDoc } from '@/lib/company-docs'
+import { DOCS_BUCKET, getDocs, publicDocs, fetchableDocs, findCertificates, getConfig, getRequests, logRequest, isEmail, coiEmail, kindLabel, type CompanyDoc } from '@/lib/company-docs'
 import { sendEmail } from '@/lib/gmail-send'
 import { makeZip } from '@/lib/zip'
 
 // PUBLIC (anyone with the /docs link — see lib/api-gate.ts).
-// GET                      → { business, docs (approved, unexpired, not issued to one company), coi }
+// GET                      → { business, docs (ticked "Show on docs page", unexpired), coi }
 // GET  ?id=<docId>         → 302 to a 2-minute download link
 // GET  ?zip=all | id,id    → one .zip of those documents
-// POST ?action=find        { company }                       → certificates already issued to that company
+// POST ?action=find        { company }                       → certificates of insurance matching that name
 // POST ?action=email       { email, ids: [] | 'all', ... }   → email those documents as attachments
 // POST ?action=coi         { name, company, street, city, phone, email } → ask our insurance agent for a certificate
 const defaults = () => ({ prefix: (BUSINESS as any).docs?.prefix || '', signer: (BUSINESS as any).docs?.signer || BUSINESS.owner })
 const noStore = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' }
 const MAX_EMAIL_BYTES = 18 * 1024 * 1024
 
-const today = () => new Date().toISOString().slice(0, 10)
-// Any document a visitor may fetch by id: public ones, plus certificates issued to a specific company
-// (their ids are only handed out after that company's name is entered).
-const fetchable = (docs: CompanyDoc[]) => docs.filter(d => d.approved && (!d.expires_on || d.expires_on >= today()))
+// Any document a visitor may fetch by id: public ones, plus certificates of insurance
+// (their ids are only handed out after a matching company name is entered).
+const fetchable = fetchableDocs
 const fileName = (d: CompanyDoc) => `${BUSINESS.name} - ${d.title}${d.file_name.match(/\.[a-z0-9]{1,5}$/i)?.[0] || ''}`.replace(/[\\/:*?"<>|]+/g, '')
 const pick = (docs: CompanyDoc[], ids: string[] | 'all') => ids === 'all' ? publicDocs(docs) : fetchable(docs).filter(d => ids.includes(d.id))
 
@@ -80,8 +79,8 @@ export async function POST(req: NextRequest) {
   // ── Is there already a certificate for this company? ──
   if (action === 'find') {
     if (limited('find:' + ipHash, 40)) return NextResponse.json({ error: 'Too many searches. Please try again later.' }, { status: 429 })
-    const certs = holderCertificates(await getDocs(), s(b.company, 120))
-    return NextResponse.json({ certificates: certs.map(d => ({ id: d.id, title: d.title, holder: d.holder, expires_on: d.expires_on || null })) }, { headers: noStore })
+    const certs = findCertificates(await getDocs(), s(b.company, 120))
+    return NextResponse.json({ certificates: certs.map(d => ({ id: d.id, kind: d.kind, title: d.title, holder: d.holder || '', expires_on: d.expires_on || null })) }, { headers: noStore })
   }
 
   // ── Email documents to someone ──
