@@ -401,7 +401,7 @@ export default function DocumentsPage() {
   })
 
   return (
-    <div className="p-6 md:p-8 pt-16 md:pt-8 max-w-5xl">
+    <div className="p-6 md:p-8 pt-16 md:pt-8 w-full">
       {/* Header */}
       <div className="flex items-start justify-between mb-5 flex-wrap gap-4">
         <div>
@@ -675,7 +675,7 @@ export default function DocumentsPage() {
                     </td>
                     <td className="px-4 py-3">
                       <a href={doc.file_url} target="_blank" rel="noopener noreferrer"
-                        className="flex items-center gap-1.5 text-xs font-medium hover:underline truncate max-w-36"
+                        className="flex items-center gap-1.5 text-xs font-medium hover:underline truncate max-w-64"
                         style={{ color: '#b8895a' }}>
                         <File size={12} />
                         {doc.file_name || 'View file'}
