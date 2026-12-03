@@ -380,11 +380,12 @@ export default function DocumentsPage() {
     if (!editingId) return
     setSavingEdit(true)
     try {
-      await fetch('/api/vendor-documents', {
+      const res = await fetch('/api/vendor-documents', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: editingId, ...editForm }),
       })
+      if (!res.ok) { alert(`Couldn't save: ${(await res.json().catch(() => ({}))).error || res.status}`); return }
       setEditingId(null)
       await load()
     } finally { setSavingEdit(false) }
@@ -456,6 +457,7 @@ export default function DocumentsPage() {
         open={showDrivePicker}
         onClose={() => setShowDrivePicker(false)}
         defaultTarget="document"
+        docType={typeFilter !== 'all' ? typeFilter : undefined}
         onImported={() => { load() }}
       />
 

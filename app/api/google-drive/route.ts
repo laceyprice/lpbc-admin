@@ -157,7 +157,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Unknown action' }, { status: 400 })
   }
 
-  const { fileId, fileName, mimeType, target = 'receipt', financial_account_id, vendor, amount, receipt_date, notes } = body
+  const { fileId, fileName, mimeType, target = 'receipt', doc_type, financial_account_id, vendor, amount, receipt_date, notes } = body
   if (!fileId) return NextResponse.json({ error: 'Missing fileId' }, { status: 400 })
 
   try {
@@ -167,7 +167,7 @@ export async function POST(req: NextRequest) {
     // 1. Download the file bytes from Drive
     const meta = await drive.files.get({ fileId, fields: 'name, mimeType, size' })
     const safeName = fileName || meta.data.name || `drive-${fileId}`
-    const safeMime = mimeType || meta.data.mimeType || 'application/octet-stream'
+    let safeMime = mimeType || meta.data.mimeType || 'application/octet-stream'
 
     let buf: Buffer
     // Google Workspace files (Docs, Sheets, Slides) need export instead of download
@@ -179,22 +179,31 @@ export async function POST(req: NextRequest) {
           : 'application/pdf'
       const exp = await drive.files.export({ fileId, mimeType: exportMime }, { responseType: 'arraybuffer' })
       buf = Buffer.from(exp.data as ArrayBuffer)
+      safeMime = exportMime
     } else {
       const fileRes = await drive.files.get({ fileId, alt: 'media' }, { responseType: 'arraybuffer' })
       buf = Buffer.from(fileRes.data as ArrayBuffer)
     }
 
-    // 2. Upload to Supabase storage
-    const ext = safeName.split('.').pop() || 'bin'
-    const storagePath = `drive-import/${Date.now()}-${fileId}.${ext}`
-    const { error: upErr } = await supabase.storage.from(BUCKET).upload(storagePath, buf, {
+    // 2. Upload to Supabase storage. Documents go in the private vendor-documents bucket (what the
+    // documents list and the public /docs page read from); receipts/checks stay in bookkeeping-images.
+    // Extension comes from the file type: a name like "Exemption exp 12.13.27" has no real extension.
+    const MIME_EXT: Record<string, string> = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/gif': 'gif' }
+    const nameExt = (safeName.match(/\.([a-z0-9]{2,5})$/i)?.[1] || '').toLowerCase()
+    const ext = MIME_EXT[safeMime] || (['pdf', 'jpg', 'jpeg', 'png', 'webp', 'heic', 'gif', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'txt'].includes(nameExt) ? nameExt : 'bin')
+    const isDoc = target === 'document' || target === 'statement'
+    const DOC_TYPES = ['coi', 'business_insurance', 'workers_comp', 'w9', 'contract', 'license', 'other']
+    const docType = isDoc ? (DOC_TYPES.includes(doc_type) ? doc_type : 'other') : ''
+    const bucket = isDoc ? 'vendor-documents' : BUCKET
+    const storagePath = isDoc ? `${docType}/${Date.now()}_drive.${ext}` : `drive-import/${Date.now()}-${fileId}.${ext}`
+    const { error: upErr } = await supabase.storage.from(bucket).upload(storagePath, buf, {
       contentType: safeMime,
       upsert: false,
     })
     if (upErr) throw upErr
 
-    const { data: pub } = supabase.storage.from(BUCKET).getPublicUrl(storagePath)
-    const fileUrl = pub.publicUrl
+    // vendor-documents is private: the documents list signs a fresh link on every read
+    const fileUrl = isDoc ? '' : supabase.storage.from(BUCKET).getPublicUrl(storagePath).data.publicUrl
 
     // 3. Insert DB row depending on target type
     if (target === 'document' || target === 'statement') {
@@ -202,10 +211,13 @@ export async function POST(req: NextRequest) {
       const { data, error } = await supabase
         .from('vendor_documents')
         .insert({
+          doc_type: docType,
           file_url: fileUrl,
           file_path: storagePath,
           file_name: safeName,
           mime_type: safeMime,
+          size_bytes: buf.length,
+          source: 'manual',
           notes: notes || `imported from Google Drive (${fileId})`,
         })
         .select()

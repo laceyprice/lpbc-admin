@@ -107,6 +107,8 @@ export async function PATCH(req: NextRequest) {
   const body = await req.json()
   const { id, ...updates } = body
   if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 })
+  // A cleared date box arrives as ""; the database only accepts a date or null
+  for (const k of Object.keys(updates)) if (updates[k] === '' && (k.endsWith('_date') || ['coverage_amount', 'size_bytes', 'tax_year', 'contact_id'].includes(k))) updates[k] = null
   const { data, error } = await supabase.from('vendor_documents').update(updates).eq('id', id).select('*').single()
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json(data)

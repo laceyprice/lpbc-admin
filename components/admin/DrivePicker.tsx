@@ -26,9 +26,11 @@ interface DrivePickerProps {
   // callback (used to attach Drive files to a license or permit). Throw to report a failure.
   onPickFile?: (file: DriveFile) => Promise<void>
   brand?: string
+  // For document imports: which documents tab it lands in (coi, w9, workers_comp…). Default 'other'.
+  docType?: string
 }
 
-export default function DrivePicker({ open, onClose, onImported, defaultTarget = 'receipt', defaultAccountId = null, accounts = [], onPickFile, brand }: DrivePickerProps) {
+export default function DrivePicker({ open, onClose, onImported, defaultTarget = 'receipt', defaultAccountId = null, accounts = [], onPickFile, brand, docType }: DrivePickerProps) {
   const [folderId, setFolderId] = useState<string>('root')
   const [folderName, setFolderName] = useState<string>('My Drive')
   const [stack, setStack] = useState<Array<{ id: string; name: string }>>([])
@@ -107,6 +109,7 @@ export default function DrivePicker({ open, onClose, onImported, defaultTarget =
             fileName: file.name,
             mimeType: file.mimeType,
             target,
+            ...(docType ? { doc_type: docType } : {}),
             financial_account_id: accountId || null,
           }),
         })
