@@ -105,7 +105,7 @@ input:focus{outline:2px solid color-mix(in srgb,var(--brand) 40%,#fff);border-co
   function row(x,withBox){
     return '<div class="doc">'+(withBox?'<input type="checkbox" class="pick" value="'+esc(x.id)+'" checked aria-label="Select '+esc(x.title)+'">':'')+
       '<div class="ico">'+esc(short[x.kind]||'COI')+'</div><div class="meta"><div class="t">'+esc(x.title)+'</div><div class="m">'+esc(x.kind_label||(x.holder?'Issued to '+x.holder:'Certificate of insurance'))+(x.expires_on?' · valid through '+esc(date(x.expires_on)):'')+(x.note?' · '+esc(x.note):'')+'</div></div>'+
-      '<div class="acts"><a class="btn btn-o" href="/api/public-docs?id='+encodeURIComponent(x.id)+'" rel="nofollow">Download</a><button class="btn btn-o em" type="button" data-id="'+esc(x.id)+'" data-title="'+esc(x.title)+'">Email</button></div></div>';
+      '<div class="acts"><a class="btn btn-o" href="/api/public-docs?id='+encodeURIComponent(x.id)+'&view=1" target="_blank" rel="nofollow noopener">View</a><a class="btn btn-o" href="/api/public-docs?id='+encodeURIComponent(x.id)+'" rel="nofollow">Download</a><button class="btn btn-o em" type="button" data-id="'+esc(x.id)+'" data-title="'+esc(x.title)+'">Email</button></div></div>';
   }
   function picked(){return Array.prototype.map.call(document.querySelectorAll('.pick:checked'),function(c){return c.value})}
   function syncBar(){var n=picked().length,all=n===docs.length;if($('pickAll')){$('pickAll').checked=all;$('pickAll').indeterminate=n>0&&!all}

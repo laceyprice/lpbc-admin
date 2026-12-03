@@ -141,9 +141,9 @@ export function DocsPageCell({ dp, doc }: { dp: DocsPage; doc: any }) {
   const isCoi = doc.doc_type === 'coi'
   return (
     <div className="space-y-1 min-w-[150px]">
-      <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer select-none" title="List it on the public docs page for anyone with the link">
+      <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer select-none" title="List it under Our documents on the public docs page, for anyone with the link">
         <input type="checkbox" className="w-3.5 h-3.5" checked={!!m.public} onChange={e => dp.update(doc.id, { public: e.target.checked })} />
-        <span className={m.public && !expired ? 'text-green-700' : 'text-gray-500'}>{m.public ? (expired ? 'Public (expired, hidden)' : 'Public') : 'Private'}</span>
+        <span className={m.public && !expired ? 'text-green-700' : 'text-gray-500'}>{m.public ? (expired ? 'Our document (expired, hidden)' : 'Our document · public') : 'Our document'}</span>
       </label>
       {isCoi && (
         <label className="flex items-center gap-1.5 text-xs cursor-pointer select-none" title="Someone who types this company's name on the docs page can download it">

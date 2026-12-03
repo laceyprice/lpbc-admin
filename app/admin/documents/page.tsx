@@ -600,13 +600,13 @@ export default function DocumentsPage() {
 
       {typeFilter === 'business_insurance' && <InsuranceAgentCard dp={dp} />}
       {dp.data && typeFilter === 'coi' && (
-        <p className="text-xs text-gray-500 mb-3">Every unexpired certificate here marked <b>Findable by name</b> can be downloaded from the docs page by anyone who types the matching company name (the certificate holder, title or file name). Tick <b>Public</b> to list one for everyone, such as your general certificate.</p>
+        <p className="text-xs text-gray-500 mb-3">Every unexpired certificate here marked <b>Findable by name</b> can be downloaded from the docs page by anyone who types the matching company name (the certificate holder, title or file name). Tick <b>Our document</b> on your own general certificate to list it under Our documents for everyone.</p>
       )}
       {dp.data && typeFilter === 'workers_comp' && (
-        <p className="text-xs text-gray-500 mb-3">Your workers' comp policy or exemption certificate. Tick <b>Public</b> to put it on the docs page; it drops off automatically after its expiry date.</p>
+        <p className="text-xs text-gray-500 mb-3">Your workers' comp policy or exemption certificate. Tick <b>Our document</b> to put it on the docs page; it drops off automatically after its expiry date.</p>
       )}
       {dp.data && typeFilter === 'w9' && (
-        <p className="text-xs text-gray-500 mb-3">Tick <b>Public</b> on your own W-9 to put it on the docs page. W-9s you collect from vendors and subcontractors stay private.</p>
+        <p className="text-xs text-gray-500 mb-3">Tick <b>Our document</b> on your own W-9 to put it on the docs page. W-9s you collect from vendors and subcontractors stay private.</p>
       )}
       {/* Document list */}
       {loading ? (
@@ -623,7 +623,7 @@ export default function DocumentsPage() {
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-gray-50 border-b border-gray-100">
-                {['Type', 'Vendor / Contractor', 'File', 'Issued', 'Expiry', 'Source', ...(dp.data ? ['Docs page'] : []), ''].map(h => (
+                {['Type', ...(dp.data ? ['Docs page'] : []), 'Vendor / Contractor', 'File', 'Issued', 'Expiry', 'Source', ''].map(h => (
                   <th key={h} className="text-left px-4 py-3 text-xs font-semibold text-gray-600 uppercase tracking-wider">{h}</th>
                 ))}
               </tr>
@@ -662,6 +662,7 @@ export default function DocumentsPage() {
                         </span>
                       )}
                     </td>
+                    {dp.data && <td className="px-4 py-3 align-top"><DocsPageCell dp={dp} doc={doc} /></td>}
                     <td className="px-4 py-3">
                       {isEditing ? (
                         <input value={editForm.vendor_name || ''} onChange={e => setEditForm((f: any) => ({ ...f, vendor_name: e.target.value }))}
@@ -707,7 +708,6 @@ export default function DocumentsPage() {
                         {doc.source === 'email' ? '📧 Email' : '📤 Manual'}
                       </span>
                     </td>
-                    {dp.data && <td className="px-4 py-3 align-top"><DocsPageCell dp={dp} doc={doc} /></td>}
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-1.5">
                         {isEditing ? (

@@ -10,7 +10,7 @@ import { makeZip } from '@/lib/zip'
 
 // PUBLIC (anyone with the /docs link — see lib/api-gate.ts).
 // GET                      → { business, docs (ticked "Show on docs page", unexpired), coi }
-// GET  ?id=<docId>         → 302 to a 2-minute download link
+// GET  ?id=<docId>         → 302 to a 2-minute download link (&view=1 opens it in the browser instead)
 // GET  ?zip=all | id,id    → one .zip of those documents
 // POST ?action=find        { company }                       → certificates of insurance matching that name
 // POST ?action=email       { email, ids: [] | 'all', ... }   → email those documents as attachments
@@ -39,7 +39,7 @@ export async function GET(req: NextRequest) {
     if (id) {
       const d = fetchable(docs).find(x => x.id === id)
       if (!d) return NextResponse.json({ error: 'This document is no longer available.' }, { status: 404, headers: noStore })
-      const { data, error } = await createServerClient().storage.from(DOCS_BUCKET).createSignedUrl(d.file_path, 120, { download: fileName(d) })
+      const { data, error } = await createServerClient().storage.from(DOCS_BUCKET).createSignedUrl(d.file_path, 120, sp.get('view') ? undefined : { download: fileName(d) })
       if (error || !data) throw new Error(error?.message || 'No link')
       return NextResponse.redirect(data.signedUrl, { status: 302, headers: noStore })
     }
