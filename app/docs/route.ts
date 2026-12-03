@@ -107,25 +107,26 @@ input:focus{outline:2px solid color-mix(in srgb,var(--brand) 40%,#fff);border-co
       '<div class="ico">'+esc(short[x.kind]||'COI')+'</div><div class="meta"><div class="t">'+esc(x.title)+'</div><div class="m">'+esc(x.kind_label||(x.holder?'Issued to '+x.holder:'Certificate of insurance'))+(x.expires_on?' · valid through '+esc(date(x.expires_on)):'')+(x.note?' · '+esc(x.note):'')+'</div></div>'+
       '<div class="acts"><a class="btn btn-o" href="/api/public-docs?id='+encodeURIComponent(x.id)+'&view=1" target="_blank" rel="nofollow noopener">View</a><a class="btn btn-o" href="/api/public-docs?id='+encodeURIComponent(x.id)+'" rel="nofollow">Download</a><button class="btn btn-o em" type="button" data-id="'+esc(x.id)+'" data-title="'+esc(x.title)+'">Email</button></div></div>';
   }
+  // ticked boxes: our documents plus any certificate found by company name below
   function picked(){return Array.prototype.map.call(document.querySelectorAll('.pick:checked'),function(c){return c.value})}
-  function syncBar(){var n=picked().length,all=n===docs.length;if($('pickAll')){$('pickAll').checked=all;$('pickAll').indeterminate=n>0&&!all}
-    if($('dlSel')){$('dlSel').disabled=!n;$('emSel').disabled=!n;$('dlSel').textContent=all?'Download all':'Download '+n+' selected';$('emSel').textContent=all?'Email all':'Email '+n+' selected'}}
+  function syncBar(){var n=picked().length,total=document.querySelectorAll('.pick').length,all=n===total;if($('pickAll')){$('pickAll').checked=all;$('pickAll').indeterminate=n>0&&!all}
+    var dl=all?'Download all':'Download '+n+' selected',em=all?'Email all':'Email '+n+' selected';
+    ['dlSel','foundDl'].forEach(function(k){if($(k)){$(k).disabled=!n;$(k).textContent=dl}});
+    ['emSel','foundEm'].forEach(function(k){if($(k)){$(k).disabled=!n;$(k).textContent=em}})}
+  function dlPicked(){var ids=picked();if(!ids.length)return;
+    location.href=ids.length===1?'/api/public-docs?id='+encodeURIComponent(ids[0]):'/api/public-docs?zip='+ids.map(encodeURIComponent).join(',')}
+  function emPicked(){var ids=picked();if(!ids.length)return;openEmail(ids,ids.length===1?'1 document':(ids.length===document.querySelectorAll('.pick').length?'all ':'')+ids.length+' documents')}
   function openEmail(ids,label){emailIds=ids;$('emailWhat').innerHTML='Email <b>'+esc(label)+'</b> as '+(ids.length===1?'an attachment':'attachments')+'.';$('emailPanel').hidden=false;$('docsMsg').innerHTML='';$('e-email').focus()}
   document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('.em');if(b)openEmail([b.getAttribute('data-id')],b.getAttribute('data-title'))});
+  document.addEventListener('change',function(e){if(e.target.classList&&e.target.classList.contains('pick'))syncBar()});
 
   fetch('/api/public-docs',{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){
     docs=d.docs||[];
     if(!docs.length){$('docsBox').innerHTML='<p class="empty">No documents are posted right now. Please call ${phone}.</p>'}
     else{
-      $('docsBox').innerHTML=(docs.length>1?'<div class="bar"><label class="all"><input type="checkbox" id="pickAll" checked> Select all</label><button class="btn btn-p" id="dlSel" type="button">Download all</button><button class="btn btn-o" id="emSel" type="button">Email all</button></div>':'')+'<div>'+docs.map(function(x){return row(x,docs.length>1)}).join('')+'</div>';
-      if(docs.length>1){
-        $('pickAll').onchange=function(){var on=this.checked;document.querySelectorAll('.pick').forEach(function(c){c.checked=on});syncBar()};
-        document.querySelectorAll('.pick').forEach(function(c){c.onchange=syncBar});
-        $('dlSel').onclick=function(){var ids=picked();if(!ids.length)return;
-          if(ids.length===1){location.href='/api/public-docs?id='+encodeURIComponent(ids[0]);return}
-          location.href='/api/public-docs?zip='+(ids.length===docs.length?'all':ids.map(encodeURIComponent).join(','))};
-        $('emSel').onclick=function(){var ids=picked();if(!ids.length)return;openEmail(ids,ids.length===docs.length?'all '+ids.length+' documents':ids.length+' documents')};
-      }
+      $('docsBox').innerHTML='<div class="bar"><label class="all"><input type="checkbox" id="pickAll" checked> Select all</label><button class="btn btn-p" id="dlSel" type="button">Download all</button><button class="btn btn-o" id="emSel" type="button">Email all</button></div><div>'+docs.map(function(x){return row(x,true)}).join('')+'</div>';
+      $('pickAll').onchange=function(){var on=this.checked;document.querySelectorAll('.pick').forEach(function(c){c.checked=on});syncBar()};
+      $('dlSel').onclick=dlPicked;$('emSel').onclick=emPicked;
     }
     if(d.coi&&d.coi.enabled){$('coiCard').hidden=false;if(d.coi.agency)$('agency').textContent=', '+d.coi.agency+','}
   }).catch(function(){$('docsBox').innerHTML='<p class="empty">Documents couldn’t be loaded. Please refresh, or call ${phone}.</p>'});
@@ -149,14 +150,17 @@ input:focus{outline:2px solid color-mix(in srgb,var(--brand) 40%,#fff);border-co
     post('find',{company:company}).then(function(d){
       var c=d.certificates||[];
       if(c.length){
-        $('found').hidden=false;$('found').innerHTML='<div class="t" style="margin-bottom:6px">Certificates we have on file matching '+esc(company)+'</div><div>'+c.map(function(x){return row(x,false)}).join('')+'</div>'+
-          '<div style="margin-top:10px"><button class="btn btn-o" id="needNew" type="button">I need a new certificate</button></div>';
+        $('found').hidden=false;$('found').innerHTML='<div class="t" style="margin-bottom:2px">Certificates we have on file matching '+esc(company)+'</div>'+
+          '<div class="m" style="margin-bottom:6px">Ticked certificates are added to our documents above when you download or email them together.</div><div>'+c.map(function(x){return row(x,true)}).join('')+'</div>'+
+          '<div class="bar" style="margin-top:10px;border:0;padding:0"><button class="btn btn-p" id="foundEm" type="button">Email</button><button class="btn btn-o" id="foundDl" type="button">Download</button><button class="btn btn-o" id="needNew" type="button">I need a new certificate</button></div>';
+        $('foundEm').onclick=emPicked;$('foundDl').onclick=dlPicked;syncBar();
         $('check').hidden=true;
         $('needNew').onclick=function(){this.hidden=true;showForm('Fill in the rest and we’ll ask our insurance agent for a new certificate.')};
       } else showForm('We don’t have a certificate made out to '+company+' yet. Fill in the rest and we’ll request one.');
     }).catch(function(err){note('coiMsg',false,esc(err.message))}).then(function(){$('check').disabled=false;$('check').textContent='Continue'});
   };
-  $('f-company').addEventListener('input',function(){if(this.value.trim()!==lastCompany){$('found').hidden=true;$('more').hidden=true;$('check').hidden=false}});
+  function clearFound(){$('found').hidden=true;$('found').innerHTML='';syncBar()}
+  $('f-company').addEventListener('input',function(){if(this.value.trim()!==lastCompany){clearFound();$('more').hidden=true;$('check').hidden=false}});
   $('f-phone').addEventListener('input',function(e){if(e.inputType&&e.inputType.indexOf('delete')===0)return;var d=this.value.replace(/\\D/g,'');if(d.length===11&&d[0]==='1')d=d.slice(1);if(d.length>10||/[^\\d\\s().+-]/.test(this.value))return;this.value=d.length<4?d:d.length<7?d.slice(0,3)+'-'+d.slice(3):d.slice(0,3)+'-'+d.slice(3,6)+'-'+d.slice(6)});
   $('send').onclick=function(){
     var f=$('coi'),b={t:opened};['name','company','street','city','phone','email','website'].forEach(function(k){b[k]=f.elements[k].value});
@@ -164,7 +168,7 @@ input:focus{outline:2px solid color-mix(in srgb,var(--brand) 40%,#fff);border-co
     if(empty.length){note('coiMsg',false,'Please fill in every field.');f.elements[empty[0]].focus();return}
     var btn=this;btn.disabled=true;btn.textContent='Sending…';
     post('coi',b).then(function(d){
-      $('more').hidden=true;$('found').hidden=true;
+      $('more').hidden=true;clearFound();
       note('coiMsg',true,'<b>Request sent.</b> We asked '+esc(d.agency||'our insurance agent')+' to issue a certificate for '+esc(b.company)+' and email it to '+esc(b.email)+'. You were copied on the request.');
       f.reset();lastCompany='';$('check').hidden=false;
     }).catch(function(err){note('coiMsg',false,esc(err.message))}).then(function(){btn.disabled=false;btn.textContent='Request certificate'});

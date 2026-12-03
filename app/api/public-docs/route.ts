@@ -22,7 +22,7 @@ const MAX_EMAIL_BYTES = 18 * 1024 * 1024
 // Any document a visitor may fetch by id: public ones, plus certificates of insurance
 // (their ids are only handed out after a matching company name is entered).
 const fetchable = fetchableDocs
-const fileName = (d: CompanyDoc) => `${BUSINESS.name} - ${d.title}${d.file_name.match(/\.[a-z0-9]{1,5}$/i)?.[0] || ''}`.replace(/[\\/:*?"<>|]+/g, '')
+const fileName = (d: CompanyDoc) => `${BUSINESS.name} - ${d.title}${(d.file_path.match(/\.[a-z0-9]{2,5}$/i) || d.file_name.match(/\.[a-z0-9]{2,5}$/i))?.[0] || ''}`.replace(/[\\/:*?"<>|]+/g, '')
 const pick = (docs: CompanyDoc[], ids: string[] | 'all') => ids === 'all' ? publicDocs(docs) : fetchable(docs).filter(d => ids.includes(d.id))
 
 async function download(d: CompanyDoc) {
