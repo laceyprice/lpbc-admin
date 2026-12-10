@@ -1,10 +1,13 @@
 'use client'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Ban, Loader2, Mail, MessageSquare, RotateCcw, Send } from 'lucide-react'
+import Link from 'next/link'
+import { Ban, CheckCircle, ExternalLink, Loader2, Mail, MessageSquare, RotateCcw, Send } from 'lucide-react'
 import { BRAND, Empty, ErrorNote, PageHeader, Stat, fmtDate, money } from '@/components/admin/ui'
 
 // Who owes you money, how late it is, and a one-click reminder (email / text / both).
-type Item = { id: string; invoice_number: string; customer_name: string; customer_email?: string; customer_phone?: string; job_address?: string; due_date?: string; balance: number; days_past_due: number; bucket: string; last_reminder_at: string | null; reminder_count: number }
+type Item = { id: string; invoice_number: string; customer_name: string; customer_email?: string; customer_phone?: string; job_address?: string; due_date?: string; amount_due: number; balance: number; days_past_due: number; bucket: string; last_reminder_at: string | null; reminder_count: number }
+const PAY_TYPES = [['cash', 'Cash'], ['check', 'Check'], ['card', 'Credit/Debit Card'], ['stripe', 'Stripe (online)']]
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 type Bucket = { key: string; label: string; total: number; count: number }
 
 const BUCKET_STYLE: Record<string, string> = { current: 'bg-gray-100 text-gray-600', d1_30: 'bg-amber-100 text-amber-800', d31_60: 'bg-orange-100 text-orange-800', d61_90: 'bg-red-100 text-red-700', d90_plus: 'bg-red-200 text-red-900' }
@@ -20,6 +23,7 @@ export default function CollectionsPage() {
   const [report, setReport] = useState<string[]>([])
   const [off, setOff] = useState<{ items: any[]; total: number }>({ items: [], total: 0 })
   const [showOff, setShowOff] = useState(false)
+  const [paying, setPaying] = useState<{ id: string; type: string; date: string } | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -56,6 +60,19 @@ export default function CollectionsPage() {
       const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Failed')
       if (d.skipped?.length) setReport(d.skipped)
       setPick(new Set()); await load()
+    } catch (e: any) { setErr(e.message) }
+    setBusy(false)
+  }
+  // Paid in full: amount collected = invoice total, with how and when it was paid.
+  async function markPaid(i: Item) {
+    if (!paying || paying.id !== i.id) return
+    if (!paying.type) { setErr('Choose how it was paid.'); return }
+    setBusy(true); setErr(''); setReport([])
+    try {
+      const r = await fetch('/api/invoices', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: i.id, invoice_status: 'paid', amount_paid: i.amount_due, payment_type: paying.type, paid_at: new Date(paying.date + 'T12:00:00').toISOString() }) })
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Could not mark it paid')
+      setReport([`${i.customer_name} #${i.invoice_number}: marked paid (${money(i.balance)})`])
+      setPaying(null); setPick(p => { const n = new Set(p); n.delete(i.id); return n }); await load()
     } catch (e: any) { setErr(e.message) }
     setBusy(false)
   }
@@ -105,7 +122,8 @@ export default function CollectionsPage() {
         {items === null ? <div className="py-16 flex justify-center"><Loader2 className="animate-spin text-gray-300" /></div>
           : shown.length === 0 ? <Empty>{items.length === 0 ? 'Nobody owes you anything. 🎉' : 'Nothing in this group.'}</Empty>
           : shown.map(i => (
-            <label key={i.id} className="flex items-center gap-3 px-4 py-3 border-b border-gray-50 last:border-0 hover:bg-gray-50 cursor-pointer">
+            <div key={i.id} className="border-b border-gray-50 last:border-0">
+            <label className="flex items-center gap-3 px-4 py-3 hover:bg-gray-50 cursor-pointer">
               <input type="checkbox" checked={pick.has(i.id)} onChange={() => toggle(i.id)} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -117,8 +135,24 @@ export default function CollectionsPage() {
                 <div className="text-[11px] text-gray-400">{i.reminder_count > 0 ? `Reminded ${i.reminder_count}× · last ${fmtDate(i.last_reminder_at)}` : 'No reminder sent yet'}{!i.customer_email && !i.customer_phone ? ' · no email or phone on file' : ''}</div>
               </div>
               <div className="font-extrabold text-gray-900 text-sm sm:text-base">{money(i.balance)}</div>
+              <Link href={`/admin/invoices?open=${i.id}`} onClick={e => e.stopPropagation()} title="Open invoice" className="text-xs font-bold px-2.5 py-1.5 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 inline-flex items-center gap-1"><ExternalLink size={13} /> Open</Link>
+              <button onClick={e => { e.preventDefault(); setErr(''); setPaying(p => p?.id === i.id ? null : { id: i.id, type: '', date: today() }) }} title="Mark paid" className="text-xs font-bold px-2.5 py-1.5 rounded-lg border border-green-200 text-green-700 hover:bg-green-50 inline-flex items-center gap-1"><CheckCircle size={13} /> Mark paid</button>
               <button onClick={e => { e.preventDefault(); writeOff([i.id], `${i.customer_name} #${i.invoice_number}`, i.balance) }} title="Write off as uncollectible" aria-label="Write off as uncollectible" className="p-1.5 rounded-lg text-gray-300 hover:text-orange-600 hover:bg-orange-50"><Ban size={15} /></button>
             </label>
+            {paying?.id === i.id && (
+              <div className="mx-4 mb-3 -mt-1 p-3 rounded-xl bg-green-50 border border-green-100 flex items-end gap-3 flex-wrap text-sm">
+                <div className="text-green-900">Paid in full: <b>{money(i.balance)}</b></div>
+                <label className="block"><span className="block text-xs font-semibold text-gray-600 mb-1">Paid by</span>
+                  <select value={paying.type} onChange={e => setPaying({ ...paying, type: e.target.value })} className="border border-gray-200 rounded-lg px-2 py-1.5 bg-white">
+                    <option value="">Select…</option>{PAY_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  </select></label>
+                <label className="block"><span className="block text-xs font-semibold text-gray-600 mb-1">Date paid</span>
+                  <input type="date" value={paying.date} max={today()} onChange={e => setPaying({ ...paying, date: e.target.value || today() })} className="border border-gray-200 rounded-lg px-2 py-1.5 bg-white" /></label>
+                <button onClick={() => markPaid(i)} disabled={busy || !paying.type} className="text-xs font-bold px-3 py-2 rounded-lg text-white bg-green-600 hover:bg-green-700 disabled:opacity-50 inline-flex items-center gap-1">{busy ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle size={13} />} Mark paid</button>
+                <button onClick={() => setPaying(null)} className="text-xs font-semibold px-3 py-2 rounded-lg text-gray-600 hover:bg-white">Cancel</button>
+                <span className="text-xs text-gray-500 basis-full">Partial payment? Use Open and enter the amount collected on the invoice.</span>
+              </div>)}
+            </div>
           ))}
       </div>
 

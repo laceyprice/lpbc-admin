@@ -103,6 +103,19 @@ export default function InvoicesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, allInvoices, invoices])
 
+  // Deep-link: /admin/invoices?open=<id> (e.g. from Collections) shows that invoice's details.
+  const openHandled = useRef(false)
+  useEffect(() => {
+    const openId = searchParams.get('open')
+    if (!openId || openHandled.current) return
+    const inv = allInvoices.find(x => x.id === openId) || invoices.find(x => x.id === openId)
+    if (!inv) return
+    openHandled.current = true
+    setSelected(inv)
+    window.history.replaceState({}, '', '/admin/invoices')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, allInvoices, invoices])
+
   async function loadInvoices() {
     setLoading(true)
     // Load both type-filtered list (for the table) and the full unfiltered list

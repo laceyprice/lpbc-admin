@@ -58,7 +58,7 @@ export async function GET() {
     const bal = balance(i), days = daysPastDue(i)
     return {
       id: i.id, invoice_number: i.invoice_number, customer_name: i.customer_name, customer_email: i.customer_email, customer_phone: i.customer_phone,
-      job_address: i.job_address, due_date: i.due_date, balance: bal, days_past_due: days, bucket: bucketFor(days),
+      job_address: i.job_address, due_date: i.due_date, amount_due: num(i.amount_due), balance: bal, days_past_due: days, bucket: bucketFor(days),
       last_reminder_at: i.last_reminder_at || null, reminder_count: i.reminder_count || 0,
     }
   }).filter(i => i.balance > 0).sort((a, b) => b.days_past_due - a.days_past_due)
