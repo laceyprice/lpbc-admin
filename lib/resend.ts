@@ -15,6 +15,11 @@ function normalizeFrom(addr: string) {
 const FROM = normalizeFrom(process.env.RESEND_FROM_EMAIL || 'Lacey@laceynprice.com')
 console.log('[resend] FROM normalized to:', FROM)
 const APP = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'
+const esc = (s: string) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!))
+export type ReceiptData = {
+  invoiceNumber: string; customerName: string; firstName?: string; companyName?: string; fullAddress?: string; jobAddress?: string
+  serviceDescription?: string; paidOn: string; method?: string; amountPaid: number; balance: number; receiptUrl: string
+}
 
 function baseHtml(content: string) {
   return `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:20px">
@@ -135,6 +140,55 @@ export async function sendInvoiceEmail({ to, customerName, invoiceNumber, public
       </div>
     `),
   })
+}
+
+// "Your payment has been received" receipt, sent when an invoice is marked paid.
+export function paymentReceiptEmail(r: ReceiptData) {
+  const subject = `Payment received – LPBC Invoice ${r.invoiceNumber}${r.jobAddress ? ' ' + r.jobAddress : ''}`
+  const row = (k: string, v: string, shade: boolean) => `<tr${shade ? ' style="background:#f3ede3"' : ''}><td style="padding:12px;font-weight:bold;color:#2f5a5e;width:140px">${k}</td><td style="padding:12px">${v}</td></tr>`
+  const rows: [string, string][] = [
+    ['Invoice #', esc(r.invoiceNumber)],
+    ['Customer', esc(r.customerName) + (r.companyName ? ` &middot; ${esc(r.companyName)}` : '')],
+    ...(r.fullAddress ? [['Job Address', esc(r.fullAddress)] as [string, string]] : []),
+    ...(r.serviceDescription ? [['Description', esc(r.serviceDescription)] as [string, string]] : []),
+    ['Date Paid', esc(r.paidOn)],
+    ...(r.method ? [['Paid By', esc(r.method)] as [string, string]] : []),
+  ]
+  const html = invoiceHtml(`
+      <p style="font-size:16px">Hello${r.firstName ? ' ' + esc(r.firstName) : ''},</p>
+      <p>Your payment has been received. Thank you for your business!</p>
+      <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:16px;margin:20px 0;text-align:center">
+        <p style="margin:0;font-weight:bold;color:#15803d;font-size:16px">&#10003; Payment Received</p>
+        <p style="margin:6px 0 0;font-size:13px;color:#166534">Please keep this email as your receipt.</p>
+      </div>
+      <p style="margin:0 0 6px;font-weight:bold;color:#2f5a5e;font-size:14px">RECEIPT</p>
+      <table style="width:100%;border-collapse:collapse;margin:0 0 20px;border-radius:8px;overflow:hidden">
+        ${rows.map(([k, v], i) => row(k, v, i % 2 === 0)).join('')}
+        <tr style="background:#16a34a"><td style="padding:14px;font-weight:bold;color:white;font-size:16px">Amount Paid</td><td style="padding:14px;font-size:20px;font-weight:bold;color:white">$${r.amountPaid.toFixed(2)} &nbsp;&#10003; PAID</td></tr>
+        ${r.balance > 0.004 ? `<tr><td style="padding:12px;font-weight:bold;color:#b45309">Balance Remaining</td><td style="padding:12px;color:#b45309;font-weight:bold">$${r.balance.toFixed(2)}</td></tr>` : ''}
+      </table>
+      <div style="text-align:center;margin:16px 0">
+        <a href="${r.receiptUrl}" target="_blank" rel="noopener" style="color:#2f5a5e;font-size:14px;text-decoration:underline">View or print your receipt</a>
+      </div>
+      <p>We greatly appreciate the business!</p>
+      <div style="border-top:1px solid #e2e8f0;padding-top:16px;margin-top:24px">
+        <p style="margin:0 0 8px">With gratitude,</p>
+        <p style="margin:0;font-weight:bold;font-size:16px">Lacey Price</p>
+        <p style="margin:2px 0;color:#6b7280">L. Price Building Company</p>
+        <p style="margin:2px 0"><a href="tel:8505989128" style="color:#2f5a5e;text-decoration:none">850-598-9128</a></p>
+        <p style="margin:2px 0"><a href="mailto:Lacey@LaceyNPrice.com" style="color:#2f5a5e;text-decoration:none">Lacey@LaceyNPrice.com</a></p>
+        <img src="${APP}/email-logo.png?v=2" alt="L. Price Building Company" style="height:100px;margin-top:10px"/>
+      </div>
+    `)
+  const text = [`Hello${r.firstName ? ' ' + r.firstName : ''},`, '', 'Your payment has been received. Thank you for your business!', '', 'RECEIPT',
+    `Invoice #: ${r.invoiceNumber}`, `Customer: ${r.customerName}`, r.fullAddress ? `Job Address: ${r.fullAddress}` : '', `Date Paid: ${r.paidOn}`, r.method ? `Paid By: ${r.method}` : '',
+    `Amount Paid: $${r.amountPaid.toFixed(2)}`, r.balance > 0.004 ? `Balance Remaining: $${r.balance.toFixed(2)}` : '', '', `View or print your receipt: ${r.receiptUrl}`, '',
+    'With gratitude,', 'Lacey Price', 'L. Price Building Company', '850-598-9128'].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n')
+  return { subject, html, text, from: `L. Price Building Company <${FROM}>` }
+}
+export async function sendPaymentReceipt(r: ReceiptData & { to: string; cc?: string[] }) {
+  const m = paymentReceiptEmail(r)
+  return getResend().emails.send({ from: m.from, to: r.to, cc: r.cc?.length ? r.cc : undefined, subject: m.subject, html: m.html, text: m.text })
 }
 
 export async function sendScheduleConfirmation({ to, customerName, serviceAddress, appointmentDate, timeFrame, serviceType }: {

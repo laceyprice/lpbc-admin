@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic'
 import { createServerClient } from '@/lib/supabase'
 import { basicGrammarFix, generateInvoiceNumber } from '@/lib/utils'
 import { findWorksiteByAddress } from '@/lib/worksite-merge'
+import { emailReceipt } from '@/lib/payment-receipt'
 
 // Create or update a contact from an invoice's customer fields, so every
 // invoiced customer becomes a reusable contact (auto-fill). Works for
@@ -154,12 +155,19 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const supabase = createServerClient()
   const body = await req.json()
-  const { id, ...updates } = body
+  const { id, send_receipt, ...updates } = body
   if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
 
   // Auto grammar fix on service description if being updated
   if (updates.service_description) {
     updates.service_description = basicGrammarFix(updates.service_description)
+  }
+
+  // Becoming paid now? Then the customer gets a "payment received" receipt (unless send_receipt: false).
+  let wasPaid = true
+  if (updates.invoice_status === 'paid') {
+    const { data: before } = await supabase.from('invoices').select('invoice_status').eq('id', id).maybeSingle()
+    wasPaid = !before || before.invoice_status === 'paid'
   }
 
   if (updates.job_address && !updates.jobsite_city) updates.jobsite_city = (await cityForAddress(supabase, updates.job_address)) || updates.jobsite_city
@@ -185,7 +193,8 @@ export async function PATCH(req: NextRequest) {
     customer_phone: data.customer_phone,
   })
 
-  return NextResponse.json(data)
+  const receipt = !wasPaid && data.invoice_type !== 'quote' && send_receipt !== false ? await emailReceipt(data) : undefined
+  return NextResponse.json(receipt ? { ...data, receipt } : data)
 }
 
 export async function DELETE(req: NextRequest) {

@@ -23,7 +23,7 @@ export default function CollectionsPage() {
   const [report, setReport] = useState<string[]>([])
   const [off, setOff] = useState<{ items: any[]; total: number }>({ items: [], total: 0 })
   const [showOff, setShowOff] = useState(false)
-  const [paying, setPaying] = useState<{ id: string; type: string; date: string } | null>(null)
+  const [paying, setPaying] = useState<{ id: string; type: string; date: string; receipt: boolean } | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -69,9 +69,10 @@ export default function CollectionsPage() {
     if (!paying.type) { setErr('Choose how it was paid.'); return }
     setBusy(true); setErr(''); setReport([])
     try {
-      const r = await fetch('/api/invoices', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: i.id, invoice_status: 'paid', amount_paid: i.amount_due, payment_type: paying.type, paid_at: new Date(paying.date + 'T12:00:00').toISOString() }) })
+      const r = await fetch('/api/invoices', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: i.id, invoice_status: 'paid', amount_paid: i.amount_due, payment_type: paying.type, paid_at: new Date(paying.date + 'T12:00:00').toISOString(), send_receipt: paying.receipt }) })
       const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Could not mark it paid')
-      setReport([`${i.customer_name} #${i.invoice_number}: marked paid (${money(i.balance)})`])
+      const rc = d.receipt as { status: string; to?: string; error?: string } | undefined
+      setReport([`${i.customer_name} #${i.invoice_number}: marked paid (${money(i.balance)})` + (rc?.status === 'sent' ? ` · receipt emailed to ${rc.to}` : rc?.status === 'failed' ? ` · the receipt email didn’t send (${rc.error})` : rc?.status === 'no_email' ? ' · no email on file, so no receipt sent' : '')])
       setPaying(null); setPick(p => { const n = new Set(p); n.delete(i.id); return n }); await load()
     } catch (e: any) { setErr(e.message) }
     setBusy(false)
@@ -136,7 +137,7 @@ export default function CollectionsPage() {
               </div>
               <div className="font-extrabold text-gray-900 text-sm sm:text-base">{money(i.balance)}</div>
               <Link href={`/admin/invoices?open=${i.id}`} onClick={e => e.stopPropagation()} title="Open invoice" className="text-xs font-bold px-2.5 py-1.5 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 inline-flex items-center gap-1"><ExternalLink size={13} /> Open</Link>
-              <button onClick={e => { e.preventDefault(); setErr(''); setPaying(p => p?.id === i.id ? null : { id: i.id, type: '', date: today() }) }} title="Mark paid" className="text-xs font-bold px-2.5 py-1.5 rounded-lg border border-green-200 text-green-700 hover:bg-green-50 inline-flex items-center gap-1"><CheckCircle size={13} /> Mark paid</button>
+              <button onClick={e => { e.preventDefault(); setErr(''); setPaying(p => p?.id === i.id ? null : { id: i.id, type: '', date: today(), receipt: !!i.customer_email }) }} title="Mark paid" className="text-xs font-bold px-2.5 py-1.5 rounded-lg border border-green-200 text-green-700 hover:bg-green-50 inline-flex items-center gap-1"><CheckCircle size={13} /> Mark paid</button>
               <button onClick={e => { e.preventDefault(); writeOff([i.id], `${i.customer_name} #${i.invoice_number}`, i.balance) }} title="Write off as uncollectible" aria-label="Write off as uncollectible" className="p-1.5 rounded-lg text-gray-300 hover:text-orange-600 hover:bg-orange-50"><Ban size={15} /></button>
             </label>
             {paying?.id === i.id && (
@@ -148,6 +149,9 @@ export default function CollectionsPage() {
                   </select></label>
                 <label className="block"><span className="block text-xs font-semibold text-gray-600 mb-1">Date paid</span>
                   <input type="date" value={paying.date} max={today()} onChange={e => setPaying({ ...paying, date: e.target.value || today() })} className="border border-gray-200 rounded-lg px-2 py-1.5 bg-white" /></label>
+                <label className="flex items-center gap-2 text-xs text-gray-700 pb-2 cursor-pointer" title={i.customer_email ? '' : 'No email on file for this customer'}>
+                  <input type="checkbox" checked={paying.receipt} disabled={!i.customer_email} onChange={e => setPaying({ ...paying, receipt: e.target.checked })} />
+                  {i.customer_email ? <>Email receipt to <b>{i.customer_email}</b></> : 'No email on file — no receipt'}</label>
                 <button onClick={() => markPaid(i)} disabled={busy || !paying.type} className="text-xs font-bold px-3 py-2 rounded-lg text-white bg-green-600 hover:bg-green-700 disabled:opacity-50 inline-flex items-center gap-1">{busy ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle size={13} />} Mark paid</button>
                 <button onClick={() => setPaying(null)} className="text-xs font-semibold px-3 py-2 rounded-lg text-gray-600 hover:bg-white">Cancel</button>
                 <span className="text-xs text-gray-500 basis-full">Partial payment? Use Open and enter the amount collected on the invoice.</span>

@@ -233,12 +233,17 @@ export default function InvoicesPage() {
   }
 
   async function markPaid(inv: Invoice) {
-    await fetch('/api/invoices', { method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({
+    const res = await fetch('/api/invoices', { method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({
       id: inv.id,
       invoice_status: 'paid',
       amount_paid: inv.amount_due,
       paid_at: new Date().toISOString(),
     })})
+    const d = await res.json().catch(() => ({}))
+    if (!res.ok) alert(d.error || 'Could not mark it paid')
+    // A "payment received" receipt is emailed to the customer when it becomes paid
+    else if (d.receipt?.status === 'failed') alert(`Marked paid, but the receipt email didn't send: ${d.receipt.error}`)
+    else if (d.receipt?.status === 'no_email') alert('Marked paid. No email on file, so no receipt was sent.')
     await loadInvoices(); setSelected(null)
   }
 

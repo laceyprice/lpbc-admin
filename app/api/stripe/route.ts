@@ -4,6 +4,7 @@ import { headers } from 'next/headers'
 import Stripe from 'stripe'
 import { createServerClient } from '@/lib/supabase'
 import { stripe } from '@/lib/stripe'
+import { emailReceipt } from '@/lib/payment-receipt'
 
 export async function POST(req: NextRequest) {
   const body = await req.text()
@@ -25,7 +26,8 @@ export async function POST(req: NextRequest) {
 
     if (invoiceId && session.payment_status === 'paid') {
       const supabase = createServerClient()
-      const { error } = await supabase
+      const { data: before } = await supabase.from('invoices').select('invoice_status').eq('id', invoiceId).maybeSingle()
+      const { data: inv, error } = await supabase
         .from('invoices')
         .update({
           invoice_status: 'paid',
@@ -34,6 +36,8 @@ export async function POST(req: NextRequest) {
           stripe_session_id: session.id,
         })
         .eq('id', invoiceId)
+        .select()
+        .maybeSingle()
 
       if (error) {
         console.error('Failed to mark invoice paid:', error)
@@ -41,6 +45,11 @@ export async function POST(req: NextRequest) {
       }
 
       console.log(`Invoice ${invoiceId} marked as paid via Stripe webhook`)
+      // First time it's paid (Stripe can resend the same event): email the customer a receipt
+      if (inv && before && before.invoice_status !== 'paid') {
+        const r = await emailReceipt({ ...inv, payment_type: inv.payment_type || 'stripe' })
+        console.log(`Receipt for ${inv.invoice_number}: ${r.status}${r.error ? ' — ' + r.error : ''}`)
+      }
     }
   }
 
