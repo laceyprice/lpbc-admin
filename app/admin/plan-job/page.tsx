@@ -9,7 +9,6 @@ import { computeFinishCost, finishSummary, fetchPrices } from '@/lib/finishes'
 import GooglePhotosButton from '@/components/admin/GooglePhotosButton'
 import SendForEstimate from '@/components/admin/SendForEstimate'
 import EstimateShare from '@/components/admin/EstimateShare'
-import { scheduleSteps, stepDates } from '@/lib/process-dates'
 
 interface BudgetLine {
   category: string
@@ -828,9 +827,10 @@ export default function PlanJobPage() {
           if (priorEstimate?.actual_documents?.length) {
             finalEstimate.actual_documents = [...priorEstimate.actual_documents, ...(finalEstimate.actual_documents || [])]
           }
-          setEstimate(finalEstimate)
+          const adopted = withOwnProcess(finalEstimate)
+          setEstimate(adopted)
           setMeta(finalMeta)
-          setTimeout(() => saveAfterEstimate(finalEstimate!), 0)
+          setTimeout(() => saveAfterEstimate(adopted), 0)
         }
       }
     } catch (e: any) {
@@ -882,9 +882,10 @@ export default function PlanJobPage() {
       photo_observations: [],
       actual_documents: [],
     }
-    setEstimate(blank)
+    const started = withOwnProcess(blank)
+    setEstimate(started)
     setEditingEstimate(true)
-    saveAfterEstimate(blank)
+    saveAfterEstimate(started)
   }
 
   // Swap the AI comparison estimate in as the active one (discarding the
@@ -1095,58 +1096,53 @@ export default function PlanJobPage() {
   function updateRationale(value: string) {
     patchEstimate(e => ({ ...e, design_pm_fee_rationale: value }))
   }
-  function updateStepDays(i: number, value: string) {
-    patchEstimate(e => ({ ...e, process_steps: e.process_steps.map((s, idx) => idx !== i ? s : { ...s, estimated_days: Number(value) || 0 }) }))
+  // ── Project process ─────────────────────────────────────────────────────
+  // The steps and how many work days each takes. It lives on its own (design.process_steps)
+  // so it can be laid out before there's an estimate or any dates; the estimate's
+  // process and Duration are kept as a copy of it for the portal and the customer link.
+  const processSteps: ProcessStep[] = Array.isArray((design as any).process_steps) ? (design as any).process_steps : (estimate?.process_steps || [])
+  const processDays = Number(processSteps.reduce((t, st) => t + (Number(st.estimated_days) || 0), 0).toFixed(1))
+  const [editingProcess, setEditingProcess] = useState(false)
+  const [processBusy, setProcessBusy] = useState('')
+  function setProcess(next: ProcessStep[]) {
+    const steps = next.map((st, i) => ({ ...st, step: i + 1 }))
+    setDesign(d => ({ ...d, process_steps: steps } as any))
+    setEstimate(e => e ? recalc({ ...e, process_steps: steps }) : e)
+    markDirty()
   }
-  // Steps are numbered by position, so renumber after any add / move / delete
-  const numbered = (steps: ProcessStep[]) => steps.map((s, i) => ({ ...s, step: i + 1 }))
-  function updateStep(i: number, field: 'title' | 'description', value: string) {
-    patchEstimate(e => ({ ...e, process_steps: e.process_steps.map((s, idx) => idx !== i ? s : { ...s, [field]: value }) }))
+  // A new estimate uses the process you laid out, not its own guess
+  function withOwnProcess(est: Estimate): Estimate {
+    const own = (design as any).process_steps
+    return Array.isArray(own) && own.length ? recalc({ ...est, process_steps: own }) : est
   }
-  function addStep(at?: number) {
-    patchEstimate(e => {
-      const steps = [...e.process_steps]
-      steps.splice(at ?? steps.length, 0, { step: 0, title: '', description: '', estimated_days: 1 })
-      return { ...e, process_steps: numbered(steps) }
-    })
-  }
+  const updateStep = (i: number, patch: Partial<ProcessStep>) => setProcess(processSteps.map((st, idx) => idx !== i ? st : { ...st, ...patch }))
+  const addStep = (at?: number) => { const n = [...processSteps]; n.splice(at ?? n.length, 0, { step: 0, title: '', description: '', estimated_days: 1 }); setProcess(n) }
+  const removeStep = (i: number) => setProcess(processSteps.filter((_, idx) => idx !== i))
   function moveStep(i: number, dir: -1 | 1) {
-    patchEstimate(e => {
-      const steps = [...e.process_steps]; const j = i + dir
-      if (j < 0 || j >= steps.length) return e
-      ;[steps[i], steps[j]] = [steps[j], steps[i]]
-      return { ...e, process_steps: numbered(steps) }
-    })
-  }
-  function removeStep(i: number) {
-    patchEstimate(e => ({ ...e, process_steps: numbered(e.process_steps.filter((_, idx) => idx !== i)) }))
+    const j = i + dir; if (j < 0 || j >= processSteps.length) return
+    const n = [...processSteps]; [n[i], n[j]] = [n[j], n[i]]; setProcess(n)
   }
   // Your standard process: saved once, then dropped into any project as a starting point
-  const [processBusy, setProcessBusy] = useState('')
   async function loadStandardProcess() {
-    if (!estimate) return
     setProcessBusy('load')
     try {
       const d = await (await fetch('/api/job-plans?action=process-template')).json()
       const steps: ProcessStep[] = Array.isArray(d.steps) ? d.steps : []
       if (!steps.length) { alert('You have no standard process saved yet. Set up the steps here, then click "Save as my standard process".'); return }
-      if (estimate.process_steps.length && !confirm(`Replace these ${estimate.process_steps.length} steps with your standard process (${steps.length} steps)?`)) return
-      patchEstimate(e => ({ ...e, process_steps: numbered(steps.map(s => ({ step: 0, title: s.title, description: s.description || '', estimated_days: Number(s.estimated_days) || 0 }))) }))
+      if (processSteps.length && !confirm(`Replace these ${processSteps.length} steps with your standard process (${steps.length} steps)?`)) return
+      setProcess(steps.map(st => ({ step: 0, title: st.title, description: st.description || '', estimated_days: Number(st.estimated_days) || 0 })))
+      setEditingProcess(true)
     } finally { setProcessBusy('') }
   }
   async function saveStandardProcess() {
-    if (!estimate?.process_steps.some(s => s.title.trim())) { alert('Add at least one step with a name first.'); return }
+    if (!processSteps.some(st => st.title.trim())) { alert('Add at least one step with a name first.'); return }
     if (!confirm('Save these steps as your standard process? It replaces the one saved before.')) return
     setProcessBusy('save')
     try {
-      const r = await fetch('/api/job-plans?action=process-template', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ steps: estimate.process_steps }) })
+      const r = await fetch('/api/job-plans?action=process-template', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ steps: processSteps }) })
       const d = await r.json().catch(() => ({}))
       alert(r.ok && !d.error ? `Saved: ${d.steps.length} steps. Use "Use my standard process" on any project.` : `Couldn't save: ${d.error || r.status}`)
     } finally { setProcessBusy('') }
-  }
-  function setStartDate(v: string) {
-    setDesign(d => ({ ...d, process_start_date: v || undefined } as any))
-    setIsDirty(true)
   }
 
   // ── Quote / actual-cost document attachments ─────────────────────────────
@@ -1296,6 +1292,7 @@ export default function PlanJobPage() {
       <div className="sticky top-0 z-30 -mx-6 md:-mx-8 px-6 md:px-8 py-2.5 mb-5 bg-gray-50/95 backdrop-blur-sm flex items-center gap-2 flex-wrap border-b border-gray-100">
         {([
           { id: 'sec-overview',  label: 'Overview',  Icon: ClipboardList },
+          { id: 'sec-process',   label: 'Process',   Icon: ListChecks },
           { id: 'sec-schedule',  label: 'Schedule',  Icon: CalendarDays },
           { id: 'sec-drive',     label: 'Drive',     Icon: Folder },
           { id: 'sec-finishes',  label: 'Finishes',  Icon: ShoppingBag },
@@ -1535,6 +1532,74 @@ export default function PlanJobPage() {
         {error && <div className="bg-red-50 border border-red-100 text-red-700 text-sm px-4 py-3 rounded-xl whitespace-pre-wrap break-words">{error}</div>}
       </div>
 
+      {/* ── Project Process: steps + work days, before anything is scheduled ── */}
+      <div id="sec-process" className="scroll-mt-24 bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden mb-5">
+        <div className="px-5 py-3 border-b border-gray-100 flex flex-wrap items-center gap-2">
+          <ListChecks size={14} style={{ color: '#b8895a' }} />
+          <h2 className="font-bold text-gray-900 text-sm">Project Process</h2>
+          <span className="text-[11px] text-gray-400 ml-1">The steps and how many work days each takes. No dates needed.</span>
+          <span className="ml-auto text-xs font-bold px-3 py-1 rounded-full" style={{ background: 'rgba(184,137,90,0.12)', color: '#8a6440' }}>
+            {processDays} work day{processDays !== 1 ? 's' : ''}{processDays >= 5 ? ` · about ${Math.round(processDays / 5 * 10) / 10} weeks` : ''}
+          </span>
+          <button onClick={async () => { const leaving = editingProcess; setEditingProcess(v => !v); if (leaving) await save() }}
+            className={`flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl border ${editingProcess ? 'border-green-200 bg-green-50 text-green-700' : 'border-gray-200 hover:bg-gray-50 text-gray-700'}`}>
+            {editingProcess ? <><Check size={12} /> Done</> : <><Pencil size={12} /> Edit process</>}
+          </button>
+        </div>
+        {editingProcess && (
+          <div className="px-5 py-2 flex flex-wrap gap-1.5 border-b border-gray-100 bg-gray-50/60">
+            <button onClick={loadStandardProcess} disabled={!!processBusy} className="flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 disabled:opacity-60">{processBusy === 'load' ? <Loader2 size={11} className="animate-spin" /> : <FolderOpen size={11} />} Use my standard process</button>
+            <button onClick={saveStandardProcess} disabled={!!processBusy} className="flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 disabled:opacity-60">{processBusy === 'save' ? <Loader2 size={11} className="animate-spin" /> : <Save size={11} />} Save as my standard process</button>
+          </div>
+        )}
+        <div className="divide-y divide-gray-100">
+          {processSteps.length === 0 && (
+            <div className="px-5 py-5 text-sm text-gray-400 text-center">
+              No steps yet.{' '}
+              <button onClick={() => { setEditingProcess(true); if (!processSteps.length) addStep() }} className="font-semibold underline" style={{ color: '#b8895a' }}>Add the first step</button>
+              {' '}or{' '}
+              <button onClick={loadStandardProcess} className="font-semibold underline" style={{ color: '#b8895a' }}>use your standard process</button>.
+            </div>
+          )}
+          {processSteps.map((st, i) => (
+            <div key={i} className="px-5 py-3 flex items-start gap-3">
+              <div className="flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-white text-xs font-bold" style={{ background: '#b8895a' }}>{i + 1}</div>
+              {editingProcess ? (
+                <div className="flex-1 min-w-0 space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <input value={st.title} onChange={e => updateStep(i, { title: e.target.value })} placeholder="Step name, e.g. Demo"
+                      className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-gray-200 text-sm font-semibold focus:outline-none focus:ring-2 focus:border-blue-400" />
+                    <input type="number" min={0} step="0.5" value={st.estimated_days} onChange={e => updateStep(i, { estimated_days: Number(e.target.value) || 0 })}
+                      className="w-16 px-1.5 py-1 rounded-lg border border-gray-200 text-xs font-mono text-right focus:outline-none focus:ring-2 focus:border-blue-400" />
+                    <span className="text-[11px] text-gray-500 w-7">day{st.estimated_days !== 1 ? 's' : ''}</span>
+                    <button onClick={() => moveStep(i, -1)} disabled={i === 0} title="Move up" className="p-1 text-gray-400 hover:text-gray-700 disabled:opacity-30"><ChevronDown size={14} className="rotate-180" /></button>
+                    <button onClick={() => moveStep(i, 1)} disabled={i === processSteps.length - 1} title="Move down" className="p-1 text-gray-400 hover:text-gray-700 disabled:opacity-30"><ChevronDown size={14} /></button>
+                    <button onClick={() => addStep(i + 1)} title="Add a step below" className="p-1 text-gray-400 hover:text-gray-700"><Plus size={14} /></button>
+                    <button onClick={() => removeStep(i)} title="Remove step" className="p-1 text-gray-400 hover:text-red-600"><Trash2 size={14} /></button>
+                  </div>
+                  <textarea value={st.description} onChange={e => updateStep(i, { description: e.target.value })} rows={2} placeholder="What happens in this step (the customer sees this)"
+                    className="w-full px-2 py-1 rounded-lg border border-gray-200 text-xs text-gray-700 focus:outline-none focus:ring-2 focus:border-blue-400" />
+                </div>
+              ) : (
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <h3 className="font-semibold text-gray-900 text-sm">{st.title || <span className="text-gray-400 italic">Unnamed step</span>}</h3>
+                    <span className="text-[11px] text-gray-500 whitespace-nowrap">{st.estimated_days} day{st.estimated_days !== 1 ? 's' : ''}</span>
+                  </div>
+                  {st.description && <p className="text-xs text-gray-600 mt-0.5">{st.description}</p>}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+        {editingProcess && processSteps.length > 0 && (
+          <div className="px-5 py-2.5 border-t border-gray-100 flex items-center justify-between gap-2">
+            <button onClick={() => addStep()} className="flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 text-gray-700"><Plus size={11} /> Add step</button>
+            <span className="text-[11px] text-gray-400">Saves automatically. The estimate&apos;s Duration and the customer&apos;s copy use these days.</span>
+          </div>
+        )}
+      </div>
+
       {/* ── Project Schedule ─────────────────────────────────────────────── */}
       <div id="sec-schedule" className="scroll-mt-24 bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden mb-5">
         <div className="px-5 py-3 border-b border-gray-100 flex items-center gap-2">
@@ -1753,7 +1818,7 @@ export default function PlanJobPage() {
             <Stat label="Design + PM Fee" value={`$${estimate.design_pm_fee.toFixed(2)}`} sublabel={`${estimate.design_pm_fee_percent}% of job`} accent="#b8895a" icon={ClipboardList} />
             <Stat label="Total to Client" value={`$${grandTotal.toFixed(2)}`} accent="#185FA5" icon={DollarSign} big />
             <Stat label="Duration" value={`${estimate.duration_business_days} days`}
-              sublabel={editingEstimate ? '= sum of process step days below' : undefined} icon={Clock} />
+              sublabel="from the Process section" icon={Clock} />
           </div>
 
           {aiCompare && (
@@ -2059,72 +2124,6 @@ export default function PlanJobPage() {
                 </div>
               )}
             </div>
-          </Section>
-
-          <Section title={`Process — ${estimate.process_steps.length} step${estimate.process_steps.length === 1 ? '' : 's'}`} icon={ClipboardList}>
-            {(() => {
-              const startDate: string = (design as any).process_start_date || ''
-              const dates = scheduleSteps(startDate, estimate.process_steps.map(s => s.estimated_days))
-              const pbtn = 'flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 text-gray-700 disabled:opacity-60'
-              return <>
-                <div className="px-5 py-2.5 flex flex-wrap items-center gap-2 border-b border-gray-100 bg-gray-50/60">
-                  <label className="flex items-center gap-1.5 text-[11px] font-semibold text-gray-600">
-                    <CalendarDays size={12} /> Start date
-                    <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} disabled={!editingEstimate}
-                      className="px-2 py-1 rounded-lg border border-gray-200 text-xs font-normal bg-white disabled:bg-transparent disabled:border-transparent" />
-                  </label>
-                  {dates && dates.length > 0 && <span className="text-[11px] text-gray-500">Finishes about {stepDates({ start: dates[dates.length - 1].end, end: dates[dates.length - 1].end })} (work days only)</span>}
-                  {editingEstimate && (
-                    <div className="ml-auto flex flex-wrap gap-1.5">
-                      <button onClick={loadStandardProcess} disabled={!!processBusy} className={pbtn}>{processBusy === 'load' ? <Loader2 size={11} className="animate-spin" /> : <FolderOpen size={11} />} Use my standard process</button>
-                      <button onClick={saveStandardProcess} disabled={!!processBusy} className={pbtn}>{processBusy === 'save' ? <Loader2 size={11} className="animate-spin" /> : <Save size={11} />} Save as my standard process</button>
-                    </div>
-                  )}
-                </div>
-                <div className="divide-y divide-gray-100">
-                  {estimate.process_steps.length === 0 && (
-                    <div className="px-5 py-4 text-xs text-gray-400 italic">{editingEstimate ? 'No steps yet. Add them below, or use your standard process.' : 'No steps yet. Click Edit Numbers to lay out the process.'}</div>
-                  )}
-                  {estimate.process_steps.map((s, i) => (
-                    <div key={i} className="px-5 py-3 flex items-start gap-3">
-                      <div className="flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-white text-xs font-bold" style={{ background: '#b8895a' }}>{i + 1}</div>
-                      {editingEstimate ? (
-                        <div className="flex-1 min-w-0 space-y-1.5">
-                          <div className="flex items-center gap-2">
-                            <input value={s.title} onChange={e => updateStep(i, 'title', e.target.value)} placeholder="Step name, e.g. Demo"
-                              className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-gray-200 text-sm font-semibold focus:outline-none focus:ring-2 focus:border-blue-400" />
-                            <input type="number" min={0} step="0.5" value={s.estimated_days} onChange={e => updateStepDays(i, e.target.value)}
-                              className="w-16 px-1.5 py-1 rounded-lg border border-gray-200 text-xs font-mono text-right focus:outline-none focus:ring-2 focus:border-blue-400" />
-                            <span className="text-[11px] text-gray-500 w-7">day{s.estimated_days !== 1 ? 's' : ''}</span>
-                            <button onClick={() => moveStep(i, -1)} disabled={i === 0} title="Move up" className="p-1 text-gray-400 hover:text-gray-700 disabled:opacity-30"><ChevronDown size={14} className="rotate-180" /></button>
-                            <button onClick={() => moveStep(i, 1)} disabled={i === estimate.process_steps.length - 1} title="Move down" className="p-1 text-gray-400 hover:text-gray-700 disabled:opacity-30"><ChevronDown size={14} /></button>
-                            <button onClick={() => addStep(i + 1)} title="Add a step below" className="p-1 text-gray-400 hover:text-gray-700"><Plus size={14} /></button>
-                            <button onClick={() => removeStep(i)} title="Remove step" className="p-1 text-gray-400 hover:text-red-600"><Trash2 size={14} /></button>
-                          </div>
-                          <textarea value={s.description} onChange={e => updateStep(i, 'description', e.target.value)} rows={2} placeholder="What happens in this step (the customer sees this)"
-                            className="w-full px-2 py-1 rounded-lg border border-gray-200 text-xs text-gray-700 focus:outline-none focus:ring-2 focus:border-blue-400" />
-                          {dates && <div className="text-[11px] text-gray-400">{stepDates(dates[i])}</div>}
-                        </div>
-                      ) : (
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-baseline justify-between gap-3">
-                            <h3 className="font-semibold text-gray-900 text-sm">{s.title}</h3>
-                            <span className="text-[11px] text-gray-500 whitespace-nowrap">{dates ? stepDates(dates[i]) + ' · ' : ''}{s.estimated_days} day{s.estimated_days !== 1 ? 's' : ''}</span>
-                          </div>
-                          <p className="text-xs text-gray-600 mt-0.5">{s.description}</p>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-                {editingEstimate && (
-                  <div className="px-5 py-2.5 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2">
-                    <button onClick={() => addStep()} className={pbtn}><Plus size={11} /> Add step</button>
-                    <span className="text-[11px] text-gray-400">Total: {estimate.duration_business_days} day{estimate.duration_business_days !== 1 ? 's' : ''}. The Duration above adds up the step days.</span>
-                  </div>
-                )}
-              </>
-            })()}
           </Section>
 
           {/* ── Permit Requirements ─────────────────────────── */}

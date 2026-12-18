@@ -4,7 +4,6 @@ import type { Metadata } from 'next'
 import { createServerClient } from '@/lib/supabase'
 import { BUSINESS } from '@/lib/business'
 import { isShareToken } from '@/lib/estimate-share'
-import { scheduleSteps, stepDates } from '@/lib/process-dates'
 import PrintButton from './PrintButton'
 
 export const dynamic = 'force-dynamic'
@@ -39,8 +38,8 @@ export default async function EstimatePage({ params }: { params: { token: string
   const subs = Number(e.subcontractor_estimate) || 0
   const jobCost = Number(e.estimated_total) || 0
   const fee = Number(e.design_pm_fee) || 0
-  const steps: any[] = Array.isArray(e.process_steps) ? e.process_steps : []
-  const dates = scheduleSteps(plan.design?.process_start_date, steps.map(s => s.estimated_days))
+  const steps: any[] = Array.isArray(plan.design?.process_steps) ? plan.design.process_steps : Array.isArray(e.process_steps) ? e.process_steps : []
+  const days = steps.length ? Number(steps.reduce((t, s) => t + (Number(s.estimated_days) || 0), 0).toFixed(1)) : Number(e.duration_business_days) || 0
   const address = [plan.worksite?.address, plan.worksite?.city].filter(Boolean).join(', ')
   const dated = plan.estimate_generated_at ? new Date(plan.estimate_generated_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : ''
 
@@ -72,10 +71,7 @@ export default async function EstimatePage({ params }: { params: { token: string
             <Box label={`Design + project management${e.design_pm_fee_percent ? ` (${e.design_pm_fee_percent}%)` : ''}`} value={money(fee)} />
             <Box label="Estimated total" value={money(jobCost + fee)} strong />
           </div>
-          {Number(e.duration_business_days) > 0 && (
-            <p className="text-sm text-gray-600 mt-3">Estimated length: <strong>{e.duration_business_days} work days</strong>
-              {dates?.length ? <> · {stepDates({ start: dates[0].start, end: dates[dates.length - 1].end })}</> : null}</p>
-          )}
+          {days > 0 && <p className="text-sm text-gray-600 mt-3">Estimated length: <strong>{days} work day{days !== 1 ? 's' : ''}</strong> once work begins. Dates are set when the project is scheduled.</p>}
         </section>
 
         <section className="px-8 pb-6">
@@ -108,7 +104,7 @@ export default async function EstimatePage({ params }: { params: { token: string
                     <div className="flex items-baseline justify-between gap-3">
                       <span className="font-semibold text-gray-900 text-sm">{s.title}</span>
                       <span className="text-xs text-gray-500 whitespace-nowrap">
-                        {dates ? stepDates(dates[i]) + ' · ' : ''}{s.estimated_days} day{Number(s.estimated_days) !== 1 ? 's' : ''}
+                        {s.estimated_days} day{Number(s.estimated_days) !== 1 ? 's' : ''}
                       </span>
                     </div>
                     {s.description && <p className="text-xs text-gray-600 mt-0.5">{s.description}</p>}
@@ -116,7 +112,6 @@ export default async function EstimatePage({ params }: { params: { token: string
                 </li>
               ))}
             </ol>
-            {dates && <p className="text-[11px] text-gray-400 mt-2">Dates count work days (Monday–Friday) and may shift with weather, inspections and material deliveries.</p>}
           </section>
         )}
 
