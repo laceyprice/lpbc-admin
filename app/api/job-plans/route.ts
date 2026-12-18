@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { newShareToken, isShareToken, estimateUrl } from '@/lib/estimate-share'
 export const dynamic = 'force-dynamic'
 import { createServerClient } from '@/lib/supabase'
 import { signedUrlFor } from '@/lib/signed-url'
@@ -31,8 +32,16 @@ function stripMissingCols(payload: Record<string, any>, error: string | undefine
 // PATCH  /api/job-plans                  → update (id required)
 // DELETE /api/job-plans?id=uuid          → permanent delete (also wipes bucket files)
 
+const PROCESS_KEY = 'setting:default_process'   // your standard project process (steps + days)
+
 export async function GET(req: NextRequest) {
   const supabase = createServerClient()
+  if (req.nextUrl.searchParams.get('action') === 'process-template') {
+    const { data } = await supabase.from('app_secrets').select('value').eq('key', PROCESS_KEY).maybeSingle()
+    let steps: any[] = []
+    try { steps = JSON.parse(data?.value || '[]') } catch {}
+    return NextResponse.json({ steps: Array.isArray(steps) ? steps : [] })
+  }
   const id = req.nextUrl.searchParams.get('id')
   const archived = req.nextUrl.searchParams.get('archived') === 'true'
 
@@ -84,6 +93,32 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const supabase = createServerClient()
   const body = await req.json()
+  const action = req.nextUrl.searchParams.get('action')
+
+  // Save the steps as your standard process, to start new projects from
+  if (action === 'process-template') {
+    const steps = (Array.isArray(body.steps) ? body.steps : []).slice(0, 60).map((s: any) => ({
+      title: String(s?.title || '').slice(0, 200), description: String(s?.description || '').slice(0, 2000), estimated_days: Number(s?.estimated_days) || 0,
+    })).filter((s: any) => s.title.trim())
+    const { error } = await supabase.from('app_secrets').upsert({ key: PROCESS_KEY, value: JSON.stringify(steps), updated_at: new Date().toISOString() }, { onConflict: 'key' })
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    return NextResponse.json({ steps })
+  }
+
+  // Customer estimate link: { id } makes one (or returns the current one), { id, reset: true }
+  // replaces it so the old link stops working, { id, off: true } turns it off.
+  if (action === 'share-link') {
+    if (!body.id) return NextResponse.json({ error: 'id required' }, { status: 400 })
+    const { data: plan, error } = await supabase.from('job_plans').select('design, estimate').eq('id', body.id).single()
+    if (error || !plan) return NextResponse.json({ error: 'Project not found' }, { status: 404 })
+    if (!plan.estimate && !body.off) return NextResponse.json({ error: 'Build the estimate first.' }, { status: 400 })
+    const design = (plan.design && typeof plan.design === 'object') ? plan.design as any : {}
+    const token = body.off ? null : (!body.reset && isShareToken(design.share_token) ? design.share_token : newShareToken())
+    const { error: upErr } = await supabase.from('job_plans').update({ design: { ...design, share_token: token } }).eq('id', body.id)
+    if (upErr) return NextResponse.json({ error: upErr.message }, { status: 500 })
+    return NextResponse.json({ token, url: token ? estimateUrl(token) : null })
+  }
+
   if (!body.session_id) return NextResponse.json({ error: 'session_id required' }, { status: 400 })
 
   // Derive title from first non-empty line of description if not provided
@@ -134,6 +169,8 @@ export async function PATCH(req: NextRequest) {
   // NOT drop messages it didn't know about — union them by id with what's in the DB.
   if (updates.design && typeof updates.design === 'object') {
     const { data: cur } = await supabase.from('job_plans').select('design').eq('id', id).single()
+    // The customer link is set only by ?action=share-link; a save from an older copy of the page keeps it
+    if (!('share_token' in updates.design) && (cur?.design as any)?.share_token) updates.design = { ...updates.design, share_token: (cur!.design as any).share_token }
     const dbMsgs = Array.isArray((cur?.design as any)?.messages) ? (cur!.design as any).messages : []
     const incoming = Array.isArray(updates.design.messages) ? updates.design.messages : []
     if (dbMsgs.length || incoming.length) {
