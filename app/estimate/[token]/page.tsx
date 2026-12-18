@@ -36,8 +36,13 @@ export default async function EstimatePage({ params }: { params: { token: string
   const lines: any[] = Array.isArray(e.materials_breakdown) ? e.materials_breakdown : []
   const labor = Number(e.labor_estimate?.total) || 0
   const subs = Number(e.subcontractor_estimate) || 0
-  const jobCost = Number(e.estimated_total) || 0
-  const fee = Number(e.design_pm_fee) || 0
+  // A line with a quote entered shows the quoted amount (in blue); the rest are budget amounts
+  const QUOTE_BLUE = '#1d4ed8'
+  const isQuoted = (m: any) => m.quoted_cost !== null && m.quoted_cost !== undefined && m.quoted_cost !== '' && !isNaN(Number(m.quoted_cost))
+  const lineAmount = (m: any) => isQuoted(m) ? Number(m.quoted_cost) : Number(m.estimated_cost) || 0
+  const anyQuoted = lines.some(isQuoted)
+  const jobCost = anyQuoted ? lines.reduce((t, m) => t + lineAmount(m), 0) + labor + subs : Number(e.estimated_total) || 0
+  const fee = anyQuoted ? Number((jobCost * ((Number(e.design_pm_fee_percent) || 0) / 100)).toFixed(2)) : Number(e.design_pm_fee) || 0
   const steps: any[] = Array.isArray(plan.design?.process_steps) ? plan.design.process_steps : Array.isArray(e.process_steps) ? e.process_steps : []
   const days = steps.length ? Number(steps.reduce((t, s) => t + (Number(s.estimated_days) || 0), 0).toFixed(1)) : Number(e.duration_business_days) || 0
   const address = [plan.worksite?.address, plan.worksite?.city].filter(Boolean).join(', ')
@@ -45,7 +50,7 @@ export default async function EstimatePage({ params }: { params: { token: string
 
   return (
     <main className="min-h-screen bg-gray-50 py-8 px-4 print:bg-white print:p-0">
-      <style>{`@media print { .no-print { display: none !important } @page { margin: 14mm } }`}</style>
+      <style>{`@media print { .no-print { display: none !important } @page { margin: 14mm } * { -webkit-print-color-adjust: exact; print-color-adjust: exact } }`}</style>
       <div className="max-w-3xl mx-auto bg-white rounded-2xl shadow-sm border border-gray-100 print:shadow-none print:border-0">
         <header className="px-8 pt-8 pb-6 border-b-4 flex items-start justify-between gap-4" style={{ borderColor: BUSINESS.brand }}>
           <div className="flex items-center gap-3">
@@ -79,10 +84,10 @@ export default async function EstimatePage({ params }: { params: { token: string
           <table className="w-full text-sm">
             <tbody className="divide-y divide-gray-100">
               {lines.map((m, i) => (
-                <tr key={i} className="break-inside-avoid">
-                  <td className="py-2 pr-3 font-medium text-gray-900 align-top">{m.category}</td>
-                  <td className="py-2 pr-3 text-gray-600 text-xs align-top">{m.notes}</td>
-                  <td className="py-2 text-right font-mono whitespace-nowrap align-top">{money(m.estimated_cost)}</td>
+                <tr key={i} className="break-inside-avoid" style={isQuoted(m) ? { color: QUOTE_BLUE } : { color: '#111827' }}>
+                  <td className="py-2 pr-3 font-medium align-top">{m.category}</td>
+                  <td className="py-2 pr-3 text-xs align-top" style={{ opacity: 0.8 }}>{m.notes}</td>
+                  <td className="py-2 text-right font-mono whitespace-nowrap align-top">{money(lineAmount(m))}</td>
                 </tr>
               ))}
               {labor > 0 && <tr><td className="py-2 pr-3 font-medium" colSpan={2}>Labor</td><td className="py-2 text-right font-mono">{money(labor)}</td></tr>}
@@ -123,7 +128,12 @@ export default async function EstimatePage({ params }: { params: { token: string
         )}
 
         <footer className="px-8 py-6 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-gray-500 max-w-md">This is an estimate, not a final price. Questions? Call {BUSINESS.phone} or email {BUSINESS.email}.</p>
+          <div className="text-xs text-gray-600 max-w-md space-y-1">
+            <p className="font-semibold text-gray-800">
+              This is an estimate. <span style={{ color: QUOTE_BLUE }}>Items in blue have been quoted.</span> Items in black are budgeted items.
+            </p>
+            <p className="text-gray-500">Questions? Call {BUSINESS.phone} or email {BUSINESS.email}.</p>
+          </div>
           <PrintButton />
         </footer>
       </div>

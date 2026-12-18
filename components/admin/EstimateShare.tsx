@@ -95,7 +95,7 @@ export default function EstimateShare({ planId, title, token, onToken, customerE
       </div>
       <p className="text-[11px] text-gray-400 mt-1.5 flex items-center gap-1">
         <Link2 size={11} /> {token ? <>Link is on: <span className="font-mono truncate">{url}</span></> : 'No link yet. One is made the first time you copy, view or email it.'}
-        {' '}Shows the budget breakdown, fee, total, process steps and assumptions; not risks, confidence or quoted/actual costs.
+        {' '}Shows the budget, fee, total, process and assumptions. Lines with a Quoted amount show that amount in blue; the rest show the budget in black.
       </p>
       {error && <p className="text-xs text-red-600 mt-1.5">{error}</p>}
 
